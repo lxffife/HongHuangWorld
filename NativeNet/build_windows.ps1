@@ -8,7 +8,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $buildDir = Join-Path $repoRoot "build\godot-native-net"
 
 Write-Host "Configuring HongHuang Godot ENet extension..."
-cmake -S $PSScriptRoot -B $buildDir -A x64 -DCMAKE_BUILD_TYPE=$Configuration
+cmake -S $PSScriptRoot -B $buildDir -A x64
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)" }
 
 Write-Host "Building native extension..."

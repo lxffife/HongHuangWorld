@@ -1,4 +1,16 @@
 cmake_minimum_required(VERSION 3.24)
+
+# Keep every MSVC target (godot-cpp and this extension) on the same CRT.
+# godot-cpp currently builds with the dynamic Release CRT (/MD); forcing the
+# same runtime for Debug avoids LNK2038 RuntimeLibrary mismatches. We retain
+# Debug symbols/optimization settings, but disable the STL debug ABI so the
+# _ITERATOR_DEBUG_LEVEL also matches godot-cpp.
+if(POLICY CMP0091)
+    cmake_policy(SET CMP0091 NEW)
+endif()
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+add_compile_definitions(_ITERATOR_DEBUG_LEVEL=0)
+
 project(HongHuangNativeNet LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
