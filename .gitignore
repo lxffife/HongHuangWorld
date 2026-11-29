@@ -1,6 +1,9 @@
 # Godot editor/import cache
 .godot/
 
+# Keep Godot resource identity and import metadata under version control.
+# Do NOT ignore *.uid or *.import; they stabilize resource references across machines.
+
 # Native and CMake build outputs
 build/
 build-*/
@@ -15,7 +18,8 @@ bin/*.dylib
 *.exp
 *.pdb
 *.ilk
-
+*.import
+*.uid
 # IDE and temporary files
 .vs/
 .idea/

@@ -17,6 +17,86 @@ static func create_monster(monster_name: String, monster_level: int) -> Node3D:
 	return root
 
 
+static func resolve_authoritative_rank(entity: Dictionary) -> String:
+	# Only explicit server snapshot fields are authoritative.
+	if bool(entity.get("is_boss", false)):
+		return "boss"
+	if bool(entity.get("is_elite", false)):
+		return "elite"
+	for key in ["rarity", "rank", "monster_rank"]:
+		var value := str(entity.get(key, "")).strip_edges().to_lower()
+		if value in ["boss", "legendary_boss", "首领"]:
+			return "boss"
+		if value in ["elite", "精英"]:
+			return "elite"
+	return "normal"
+
+
+## Apply only server-confirmed rarity. Level-band recommendations must never call this.
+static func apply_authoritative_rank(root: Node3D, rank: String) -> void:
+	if not is_instance_valid(root):
+		return
+	for child in root.get_children():
+		if str(child.name).begins_with("AuthoritativeRank_"):
+			root.remove_child(child)
+			child.free()
+	var base_scale: Vector3 = root.get_meta("base_visual_scale", root.scale)
+	root.scale = base_scale
+	root.set_meta("authoritative_rank", rank)
+	var nameplate := root.get_node_or_null("Nameplate") as Label3D
+	var base_color: Color = root.get_meta("base_nameplate_color", Color("#ffd0a8"))
+	if nameplate != null:
+		nameplate.modulate = base_color
+		nameplate.position.y = float(root.get_meta("base_nameplate_y", nameplate.position.y))
+	if rank != "elite" and rank != "boss":
+		return
+
+	var accent := Color("#e6b85c") if rank == "elite" else Color("#ff6a58")
+	var ring := MeshInstance3D.new()
+	ring.name = "AuthoritativeRank_Halo"
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.58 if rank == "elite" else 0.82
+	ring_mesh.outer_radius = 0.68 if rank == "elite" else 0.96
+	ring_mesh.rings = 32
+	ring_mesh.ring_segments = 8
+	ring.mesh = ring_mesh
+	ring.position.y = 2.15 if rank == "elite" else 2.65
+	ring.material_override = _material(accent, 1.8 if rank == "boss" else 1.1, 0.12, 0.78)
+	root.add_child(ring)
+
+	var crest := MeshInstance3D.new()
+	crest.name = "AuthoritativeRank_Crest"
+	var crest_mesh := SphereMesh.new()
+	crest_mesh.radius = 0.22 if rank == "elite" else 0.34
+	crest_mesh.height = crest_mesh.radius * 2.0
+	crest.mesh = crest_mesh
+	crest.position.y = 2.5 if rank == "elite" else 3.05
+	crest.material_override = _material(accent, 2.0, 0.05)
+	root.add_child(crest)
+
+	if rank == "boss":
+		root.scale = base_scale * 1.22
+		for side in [-1.0, 1.0]:
+			var horn := MeshInstance3D.new()
+			horn.name = "AuthoritativeRank_Horn_Left" if side < 0.0 else "AuthoritativeRank_Horn_Right"
+			var horn_mesh := CylinderMesh.new()
+			horn_mesh.top_radius = 0.015
+			horn_mesh.bottom_radius = 0.16
+			horn_mesh.height = 0.78
+			horn.mesh = horn_mesh
+			horn.position = Vector3(side * 0.38, 2.45, 0.0)
+			horn.rotation.z = deg_to_rad(side * -24.0)
+			horn.material_override = _material(Color("#4a3038"), 0.0, 0.32)
+			root.add_child(horn)
+		if nameplate != null:
+			nameplate.position.y = float(root.get_meta("base_nameplate_y", nameplate.position.y)) + 0.9
+			nameplate.modulate = accent
+	else:
+		root.scale = base_scale * 1.08
+		if nameplate != null:
+			nameplate.modulate = accent
+
+
 static func _create_procedural_monster(archetype: String, monster_name: String) -> Node3D:
 	var root := Node3D.new()
 	root.name = "MonsterVisual"

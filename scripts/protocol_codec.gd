@@ -26,6 +26,7 @@ enum MessageType {
 	SPELL_CAST_COMMAND = 22,
 	USE_CONSUMABLE_COMMAND = 23,
 	HELL_TRIAL_COMMAND = 24,
+	HELL_GATE_TELEPORT_COMMAND = 25,
 }
 
 static func _u16(value: int) -> PackedByteArray:

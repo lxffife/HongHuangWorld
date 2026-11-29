@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/world_scene.gd" id="1_world"]
+[ext_resource type="Script" path="res://scripts/world_entry_loading_overlay.gd" id="2_loading"]
 
 [node name="QingyunWorld" type="Node3D"]
 script = ExtResource("1_world")
@@ -66,3 +67,6 @@ text = "元气 +1"
 visible = false
 text = "重新连接世界"
 disabled = false
+
+[node name="WorldEntryLoading" type="Node" parent="."]
+script = ExtResource("2_loading")

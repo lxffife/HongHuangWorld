@@ -3,6 +3,7 @@ extends PanelContainer
 
 signal entry_ticket_received(floor: int, host: String, port: int, ticket: String)
 signal return_to_fengdu_requested
+signal floor_progress_updated(progress: Dictionary, highest_unlocked_floor: int)
 
 const WorldMapCatalog = preload("res://scripts/world_map_catalog.gd")
 const FLOOR_COUNT := 18
@@ -82,7 +83,7 @@ func _build_ui() -> void:
 	header.add_child(close_button)
 
 	var subtitle := Label.new()
-	subtitle.text = "逐层推进，完成本层刑狱目标并击败守将。每层的具体目标以阴司名册与服务器试炼状态为准。"
+	subtitle.text = "门前十八碑各记一层刑狱。先查阅封印与试炼进度，再由镇狱司签发专属入口；未解封的石碑不可擅入。"
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	subtitle.add_theme_color_override("font_color", Color("#b8c2ce"))
 	layout.add_child(subtitle)
@@ -167,6 +168,7 @@ func _on_progress_request_completed(result: int, response_code: int, _headers: P
 		if item is Dictionary:
 			_floor_progress[int(item.get("floor", 0))] = item
 	_render_floor_rows()
+	floor_progress_updated.emit(_floor_progress.duplicate(true), _highest_unlocked_floor)
 	var completed_count := 0
 	for item in _floor_progress.values():
 		if str(item.get("status", "")) == "completed":
@@ -215,8 +217,9 @@ func _render_floor_rows() -> void:
 		var theme_name := str(metadata.get("theme", ""))
 		var objective := str(metadata.get("objective", "完成本层试炼"))
 		var guardian := str(metadata.get("guardian", "本层守将"))
+		var state_text := "已通关" if completed else ("封印已解" if unlocked else "封印未解")
 		var subline := Label.new()
-		subline.text = "目标：" + objective + "  ·  守将：" + guardian + ("  ·  " + theme_name if not theme_name.is_empty() else "")
+		subline.text = state_text + "  ·  目标：" + objective + "  ·  守将：" + guardian + ("  ·  " + theme_name if not theme_name.is_empty() else "")
 		subline.add_theme_color_override("font_color", Color("#a9b5c2"))
 		subline.add_theme_font_size_override("font_size", 11)
 		subline.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -274,7 +277,15 @@ func _on_entry_request_completed(result: int, response_code: int, _headers: Pack
 	_busy = false
 	_set_floor_buttons_disabled(false)
 	if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
-		_status.text = "暂时无法进入该层（HTTP " + str(response_code) + "）：" + body.get_string_from_utf8()
+		var server_message := body.get_string_from_utf8()
+		if response_code == 409 and server_message.contains("outer hell gate"):
+			_status.text = "必须先抵达酆都城外的镇狱门，在十八碑前登记后才能进入。"
+		elif response_code == 409:
+			_status.text = "该层尚未解封，或当前角色不满足进入条件。"
+		elif response_code == 401 or response_code == 403:
+			_status.text = "角色登录或会话已失效，请重新登录后再试。"
+		else:
+			_status.text = "暂时无法进入该层（HTTP " + str(response_code) + "）：" + server_message
 		return
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if not (parsed is Dictionary):

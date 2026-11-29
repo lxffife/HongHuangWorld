@@ -4,6 +4,8 @@ extends RefCounted
 ## Coordinates use world X/Z meters. Bounds are [min_x, max_x, min_z, max_z].
 
 const FENGDU_REGIONS := [
+	{"id": "soul_pool", "name": "幽冥魂池", "priority": 1, "bounds": [[38.0, 58.0, 58.0, 78.0]]},
+	{"id": "return_altar", "name": "归魂台", "priority": 2, "bounds": [[-55.0, -33.0, -66.0, -44.0]]},
 	{"id": "imperial_palace", "name": "酆都皇城", "priority": 5, "bounds": [[-10.0, 10.0, -84.0, -74.0]]},
 	{"id": "ten_kings_manors", "name": "十王府", "priority": 6, "bounds": [[-35.0, -12.0, -77.0, -66.0]]},
 	{"id": "judge_court", "name": "判官司", "priority": 7, "bounds": [[12.0, 35.0, -77.0, -66.0]]},
@@ -22,7 +24,12 @@ const FENGDU_REGIONS := [
 	{"id": "fengdu_ghost_gate", "name": "酆都鬼门关", "priority": 30, "bounds": [[-12.0, 12.0, -28.0, -9.0]]},
 	{"id": "forgotten_riverbank", "name": "忘川河畔", "priority": 40, "bounds": [[17.0, 27.0, -68.0, 82.0]]},
 	{"id": "soul_guiding_road", "name": "引魂石道", "priority": 50, "bounds": [[-32.0, 32.0, -40.0, -26.0]]},
-	{"id": "ancient_battlefield", "name": "古战场遗址", "priority": 60, "bounds": [[-1000000000.0, -36.0, 10.0, 46.0]]}
+	{"id": "ancient_battlefield", "name": "古战场遗址", "priority": 60, "bounds": [[-1000000000.0, -36.0, 10.0, 46.0]]},
+	{"id": "fengdu_city_safe", "name": "酆都城内安全区", "priority": 55, "bounds": [[-53.0, 53.0, -104.0, -16.0]]},
+	{"id": "eighteen_hells_approach", "name": "十八狱镇狱门外", "priority": 65, "bounds": [[-94.0, -52.0, 48.0, 92.0]]},
+	{"id": "southern_wraith_marsh", "name": "南郊游魂泽", "priority": 70, "bounds": [[-100.0, 100.0, -15.0, 100.0]]},
+	{"id": "western_bone_waste", "name": "西郊白骨荒原", "priority": 71, "bounds": [[-100.0, -54.0, -100.0, -15.01]]},
+	{"id": "eastern_forgotten_bank", "name": "东郊忘川古渡", "priority": 72, "bounds": [[54.0, 100.0, -100.0, -15.01]]}
 ]
 
 const QINGYUN_REGIONS := [
@@ -191,8 +198,12 @@ const FENGDU_PROTOTYPE := {
 		{"id": "forgotten_river", "name": "忘川河", "kind": "river_visual", "size": [8.0, 150.0], "center": [22.0, 8.0], "height": -0.62, "color": "#344b69", "alpha": 0.76, "map_visible": false}
 	],
 	"landmarks": [
+		{"id": "nether_soul_pool", "name": "幽冥魂池", "position": [48.0, 0.3, 68.0], "color": "#75cfe6", "kind": "soul_spawn", "map_visible": true},
+		{"id": "soul_return_altar", "name": "归魂台", "position": [-44.0, 0.3, -55.0], "color": "#b69be7", "kind": "soul_return", "map_visible": true},
 		{"id": "naihe_bridge_valley", "name": "奈何桥 / 忘川河谷", "position": [22.0, 2.0, 2.0], "color": "#9ebce8", "kind": "visual", "map_visible": true},
 		{"id": "reincarnation_terrace", "name": "轮回殿台地", "position": [-34.0, 8.0, -55.0], "color": "#c7b6dc", "kind": "visual", "map_visible": true},
+		{"id": "eighteen_hells_hall", "name": "幽冥镇狱司", "position": [-16.0, 0.0, -34.0], "color": "#a77bd4", "kind": "hell_gate", "map_visible": true},
+		{"id": "eighteen_hells_outer_gate", "name": "十八狱镇狱门", "position": [-72.0, 0.0, 68.0], "color": "#b17bd7", "kind": "hell_gate", "map_visible": true},
 	{"id": "fengdu_outer_ridge", "name": "酆都北部山脊", "position": [-42.0, 12.0, -112.0], "color": "#b6a8a0", "kind": "visual", "map_visible": false}
 	]
 }

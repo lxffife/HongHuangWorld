@@ -1420,6 +1420,7 @@ func _update_market_ambience(delta: float) -> void:
 			var pulse := 0.5 + 0.5 * sin(market_ambience_time * 1.8 + float(index) * 0.83)
 			material.emission_energy_multiplier = 0.16 + night_factor * (0.42 + pulse * 0.38)
 	for customer_data in market_customers:
+		var customer_index := int(str(customer_data.get("customer_id", "customer.01")).get_slice(".", 2)) - 1
 		var customer_root: Node3D = customer_data["root"]
 		customer_root.visible = npc_schedule_night
 		if not npc_schedule_night:
@@ -1482,7 +1483,6 @@ func _update_market_ambience(delta: float) -> void:
 				customer_data["target_stall_id"] = str(customer_data.get("preferred_stall_id", ""))
 				customer_data["target_position"] = _market_customer_stand_position(str(customer_data.get("target_stall_id", "")), customer_index)
 			continue
-		var customer_index := int(str(customer_data.get("customer_id", "customer.01")).get_slice(".", 2)) - 1
 		var target_stall_id := str(customer_data.get("target_stall_id", customer_data.get("preferred_stall_id", "")))
 		var stall_restocking := _market_stall_is_restocking(target_stall_id)
 		var target_position: Vector3 = customer_data.get("target_position", customer_data.get("base_position", customer_root.position))
@@ -1666,7 +1666,6 @@ func _update_market_ambience(delta: float) -> void:
 		spectator_root.rotation.y = float(spectator["base_yaw"]) + (0.0 if bidding else sin(spectator_phase * 0.25) * 0.035)
 	if not market_stage_actor.is_empty():
 		var host_root: Node3D = market_stage_actor["root"]
-		var auction_active := _is_market_auction_time()
 		host_root.visible = npc_schedule_night and auction_active
 		if host_root.visible:
 			var host_phase := market_ambience_time * 1.25 + float(market_stage_actor["phase"])
@@ -5106,8 +5105,7 @@ func get_case_hearing_record(incident_id: String) -> Dictionary:
 		"party_judgments": record.get("party_judgments", {}).duplicate(true),
 		"case_judgment": record.get("case_judgment", {}).duplicate(true),
 		"appeal_records": record.get("appeal_records", []).duplicate(true),
-		"judicial_review": record.get("judicial_review", {}).duplicate(true),
-		"judicial_conclusion": "not_determined"
+		"judicial_review": record.get("judicial_review", {}).duplicate(true)
 	}
 
 
@@ -5489,7 +5487,9 @@ func _interact_with_focused_npc() -> void:
 			var patrol_state := str(npc_focus_agent.get("state", "patrol_watch"))
 			var patrol_index := int(npc_focus_agent.get("route_index", 0))
 			var patrol_names := ["中轴巡街", "北城官道", "北侧坊巷", "东侧官道", "东城外廊", "东南巡段", "南城官道", "西南巡段", "西侧官道", "西城外廊", "西北坊巷", "北西巡段", "北城回巡", "中轴复核", "巡防起点"]
-			var patrol_zone := patrol_names[patrol_index % patrol_names.size()] if str(npc_focus_agent.get("activity", "")) == "patrol_route" else "巡城司值守区"
+			var patrol_zone: String = "巡城司值守区"
+			if str(npc_focus_agent.get("activity", "")) == "patrol_route":
+				patrol_zone = str(patrol_names[patrol_index % patrol_names.size()])
 			if patrol_state == "alert_watch":
 				message = "%s：信号塔已发出警戒令，附近巡卫正在响应并确认周边动静。\n这是本地警戒演练，不代表真实治安事件或服务端执法结果。" % npc_name
 			elif patrol_state == "patrol_watch":

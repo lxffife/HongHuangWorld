@@ -1,6 +1,6 @@
 extends Node3D
 ## Macro-scale underworld geography review. This is a planning overview, not a streamed runtime world.
-const FENGDU_SCENE := preload("res://scenes/FengduCityLayoutPreview.tscn")
+const FENGDU_SCENE := preload("res://scenes/realms/underworld/fengdu/previews/FengduCityLayoutPreview.tscn")
 
 const FENGDU_CENTER := Vector3(-112.0, 0.0, 8.0)
 const BLOOD_SEA_CENTER := Vector3(132.0, 0.0, 10.0)
@@ -78,7 +78,7 @@ func _build_fengdu_region() -> void:
 
 func _build_forget_river() -> void:
 	# The river skirts Fengdu's outer territory; it is not the Blood Sea.
-	var river_points := [
+	var river_points: Array[Vector3] = [
 		Vector3(-178.0, -0.25, 74.0), Vector3(-150.0, -0.22, 96.0),
 		Vector3(-116.0, -0.20, 102.0), Vector3(-82.0, -0.22, 92.0),
 		Vector3(-50.0, -0.25, 72.0)

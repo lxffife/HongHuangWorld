@@ -51,6 +51,21 @@ func get_loaded_chunk_count() -> int:
 	return _loaded_chunks.size()
 
 
+## True only after at least one ground tile and its collision shape are in the scene tree.
+## The loading veil waits for this instead of treating allocated nodes as ready.
+func is_terrain_ready() -> bool:
+	if _loaded_chunks.is_empty():
+		return false
+	for chunk_variant in _loaded_chunks.values():
+		var chunk := chunk_variant as StaticBody3D
+		if not is_instance_valid(chunk) or not chunk.is_inside_tree():
+			return false
+		var collision := chunk.get_node_or_null("CollisionShape3D") as CollisionShape3D
+		if not is_instance_valid(collision) or collision.shape == null:
+			return false
+	return true
+
+
 func _chunk_count_x() -> int:
 	return maxi(1, ceili((_world_bounds.y - _world_bounds.x) / chunk_size))
 

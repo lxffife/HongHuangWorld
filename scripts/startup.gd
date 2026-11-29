@@ -1,6 +1,16 @@
 extends Control
 
 const DEFAULT_API := "http://192.168.124.13:8787"
+const HHAuthFormValidator = preload("res://scripts/login/auth_form_validator.gd")
+const LOGIN_SCREEN_SCENE: PackedScene = preload("res://scenes/login/Login.tscn")
+const GAME_LOBBY_SCENE: PackedScene = preload("res://scenes/lobby/GameLobby.tscn")
+const HHLobbyEquipmentPresenter = preload("res://scripts/lobby/equipment_presenter.gd")
+const HHSoulArchivePresenter = preload("res://scripts/lobby/soul_archive_presenter.gd")
+const HHReincarnationPresenter = preload("res://scripts/lobby/reincarnation_presenter.gd")
+const HHCharacterCreatePresenter = preload("res://scripts/lobby/character_create_presenter.gd")
+const HHLobbyCharacterSelectPresenter = preload("res://scripts/lobby/character_select_presenter.gd")
+const HHCharacterPreviewPresenter = preload("res://scripts/lobby/character_preview_presenter.gd")
+const HHCharacterPreviewController = preload("res://scripts/lobby/character_preview_controller.gd")
 const CLIENT_CONFIG_PATH := "user://honghuang_client.cfg"
 const CLIENT_BUILD := "0.1.0"
 
@@ -13,13 +23,36 @@ var entry_data: Dictionary = {}
 var request_queue: Array[Dictionary] = []
 var request_busy := false
 var scene_transitioning := false
+var scene_load_active := false
+var scene_load_path := ""
+var scene_load_elapsed := 0.0
+var scene_load_last_progress := -1
+const WORLD_SCENE_LOAD_TIMEOUT := 60.0
 var world_network: HHWorldNetwork
 
 var http: HTTPRequest
+var login_screen: Control
 var status_label: Label
 var api_input: LineEdit
 var username_input: LineEdit
 var email_input: LineEdit
+var register_overlay: ColorRect
+var register_username_input: LineEdit
+var register_password_input: LineEdit
+var register_confirm_password_input: LineEdit
+var register_submit_button: Button
+var register_status_label: Label
+var auth_loading_overlay: ColorRect
+var auth_loading_label: Label
+var auth_loading_bar: ProgressBar
+var lobby_account_label: Label
+var lobby_switch_account_button: Button
+var lobby_exit_button: Button
+var lobby_loading_overlay: ColorRect
+var lobby_loading_label: Label
+var lobby_loading_bar: ProgressBar
+var world_connection_timer: Timer
+var exit_game_dialog: ConfirmationDialog
 var password_input: LineEdit
 var character_input: LineEdit
 var world_select: OptionButton
@@ -53,6 +86,7 @@ var lobby_points_label: Label
 var lobby_stats_grid: GridContainer
 var lobby_details_host: VBoxContainer
 var lobby_body_container: BoxContainer
+var lobby_tabs: TabContainer
 var lobby_enter_button: Button
 var lobby_preview_root: Node3D
 var lobby_equipment: Array = []
@@ -64,10 +98,10 @@ var lobby_equipment_panel: PanelContainer
 var lobby_equipment_list: VBoxContainer
 var lobby_equipment_busy := false
 var lobby_equipment_status_label: Label
-var lobby_preview_dragging := false
-var lobby_preview_last_mouse := Vector2.ZERO
 var reincarnation_name_input: LineEdit
 var reincarnation_race_select: OptionButton
+var reincarnation_race_unlock_label: Label
+var reincarnation_race_options: Array = []
 var reincarnation_route_select: OptionButton
 var reincarnation_route_label: Label
 var reincarnation_route_description: Label
@@ -99,6 +133,11 @@ func _ready() -> void:
 	_load_client_config()
 	_build_reincarnation_ui()
 	_build_lobby_ui()
+	world_connection_timer = Timer.new()
+	world_connection_timer.one_shot = true
+	world_connection_timer.wait_time = 25.0
+	world_connection_timer.timeout.connect(_on_world_connection_timeout)
+	add_child(world_connection_timer)
 	if not HHSession.access_token.is_empty():
 		api_base = HHSession.api_base
 		access_token = HHSession.access_token
@@ -109,47 +148,50 @@ func _ready() -> void:
 	else:
 		_set_status("已读取本机登录配置，请登录中心服。")
 
-func _build_ui() -> void:
-	var background := ColorRect.new()
-	background.color = Color("#080f19")
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(background)
-	var glow_left := ColorRect.new()
-	glow_left.color = Color(0.12, 0.28, 0.38, 0.18)
-	glow_left.position = Vector2(-180, -220)
-	glow_left.size = Vector2(620, 900)
-	glow_left.rotation = -0.18
-	add_child(glow_left)
-	var glow_right := ColorRect.new()
-	glow_right.color = Color(0.48, 0.31, 0.15, 0.10)
-	glow_right.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	glow_right.anchor_left = 0.72
-	glow_right.offset_left = 0
-	glow_right.offset_right = 280
-	glow_right.offset_top = -180
-	glow_right.offset_bottom = 180
-	add_child(glow_right)
 
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.add_theme_constant_override("margin_left", 24)
-	center.add_theme_constant_override("margin_right", 24)
-	add_child(center)
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(940, 570)
-	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = Color("#111c28")
-	panel_style.border_color = Color("#425466")
-	panel_style.set_border_width_all(1)
-	panel_style.set_corner_radius_all(18)
-	panel_style.content_margin_left = 24
-	panel_style.content_margin_right = 24
-	panel_style.content_margin_top = 22
-	panel_style.content_margin_bottom = 22
-	panel.add_theme_stylebox_override("panel", panel_style)
-	center.add_child(panel)
+func _process(delta: float) -> void:
+	if not scene_load_active:
+		return
+	scene_load_elapsed += delta
+	if scene_load_elapsed >= WORLD_SCENE_LOAD_TIMEOUT:
+		_fail_world_scene_loading("场景资源加载超时，请检查客户端资源完整性后重试。")
+		return
+	var progress: Array = []
+	var load_status := ResourceLoader.load_threaded_get_status(scene_load_path, progress)
+	if not progress.is_empty():
+		var percent := clampi(roundi(float(progress[0]) * 100.0), 0, 100)
+		if percent != scene_load_last_progress:
+			scene_load_last_progress = percent
+			_set_lobby_loading("正在载入世界场景资源…… " + str(percent) + "%")
+			if is_instance_valid(lobby_loading_bar):
+				lobby_loading_bar.indeterminate = false
+				lobby_loading_bar.value = percent
+	match load_status:
+		ResourceLoader.THREAD_LOAD_LOADED:
+			var packed_scene := ResourceLoader.load_threaded_get(scene_load_path) as PackedScene
+			scene_load_active = false
+			if packed_scene == null:
+				_fail_world_scene_loading("场景资源读取失败：资源不是有效的 PackedScene。")
+				return
+			_set_lobby_loading("资源载入完成，正在初始化世界场景……")
+			var change_error := get_tree().change_scene_to_packed(packed_scene)
+			if change_error != OK:
+				_fail_world_scene_loading("进入游戏失败：切换世界场景失败，错误码：" + str(change_error))
+		ResourceLoader.THREAD_LOAD_FAILED:
+			_fail_world_scene_loading("世界场景资源加载失败，请检查资源文件或重新导入项目。")
+		ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			_fail_world_scene_loading("世界场景资源无效或路径不存在：" + scene_load_path)
+
+func _build_ui() -> void:
+	login_screen = LOGIN_SCREEN_SCENE.instantiate() as Control
+	if login_screen == null:
+		push_error("Failed to instantiate Login scene.")
+		return
+	add_child(login_screen)
+	var panel := login_screen.call("build_shell") as PanelContainer
+	if panel == null:
+		push_error("Login scene failed to build its shell.")
+		return
 
 	var main_layout := HBoxContainer.new()
 	main_layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -201,76 +243,48 @@ func _build_ui() -> void:
 	login_brand_controls.append(section)
 	api_input = _add_line_edit("中心服 API 地址", DEFAULT_API)
 	username_input = _add_line_edit("账号", "")
-	email_input = _add_line_edit("邮箱（注册时填写）", "")
 	password_input = _add_line_edit("密码", "")
 	password_input.secret = true
-	for field in [api_input, username_input, email_input, password_input]:
-		_style_login_input(field)
-	auth_controls.append_array([api_input, username_input, email_input, password_input])
+	for field in [api_input, username_input, password_input]:
+		login_screen.call("style_input", field)
+	auth_controls.append_array([api_input, username_input, password_input])
+	var auth_button_row := HBoxContainer.new()
+	auth_button_row.add_theme_constant_override("separation", 10)
+	content_box.add_child(auth_button_row)
+	auth_controls.append(auth_button_row)
 	login_button = Button.new()
-	login_button.text = "进 入 洪 荒"
+	login_button.text = "登录"
 	login_button.custom_minimum_size.y = 48
 	login_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	login_button.pressed.connect(_on_login_pressed)
-	_style_login_button(login_button, true)
-	content_box.add_child(login_button)
+	login_screen.call("style_button", login_button, true)
+	auth_button_row.add_child(login_button)
 	auth_controls.append(login_button)
 	var register_button := Button.new()
-	register_button.text = "创建新账号"
-	register_button.custom_minimum_size.y = 40
-	register_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	register_button.pressed.connect(_on_register_pressed)
-	_style_login_button(register_button, false)
-	content_box.add_child(register_button)
+	register_button.text = "注册"
+	register_button.custom_minimum_size = Vector2(126, 48)
+	register_button.pressed.connect(_show_register_modal)
+	login_screen.call("style_button", register_button, false)
+	auth_button_row.add_child(register_button)
 	auth_controls.append(register_button)
 	var auth_separator := HSeparator.new()
 	content_box.add_child(auth_separator)
 	auth_controls.append(auth_separator)
 
-	var character_title := Label.new()
-	character_title.text = "初入洪荒 · 创建角色"
-	character_title.add_theme_font_size_override("font_size", 18)
-	character_title.add_theme_color_override("font_color", Color("#e9d7b8"))
-	content_box.add_child(character_title)
-	character_title_label = character_title
-	character_title_label.hide()
-	character_input = _add_line_edit("角色名（2–24 个字符）", "")
-	_style_login_input(character_input)
-	character_input.hide()
-	var race_label := Label.new()
-	race_label.text = "选择种族与修炼道路"
-	race_label.add_theme_color_override("font_color", Color("#b8c7d2"))
-	content_box.add_child(race_label)
-	race_label_control = race_label
-	race_label_control.hide()
-	race_select = OptionButton.new()
-	race_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	race_select.item_selected.connect(_on_race_selected)
-	content_box.add_child(race_select)
-	race_select.hide()
-	cultivation_preview = Label.new()
-	cultivation_preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	cultivation_preview.add_theme_color_override("font_color", Color("#b4c4d0"))
-	content_box.add_child(cultivation_preview)
-	cultivation_preview.hide()
-	var world_label := Label.new()
-	world_label.text = "出生世界"
-	world_label.add_theme_color_override("font_color", Color("#b8c7d2"))
-	content_box.add_child(world_label)
-	world_label_control = world_label
-	world_label_control.hide()
-	world_select = OptionButton.new()
-	world_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content_box.add_child(world_select)
-	world_select.hide()
-	action_button = Button.new()
-	action_button.text = "创建角色并进入世界"
-	action_button.disabled = true
-	action_button.custom_minimum_size.y = 48
-	action_button.pressed.connect(_on_create_character_pressed)
-	_style_login_button(action_button, true)
-	content_box.add_child(action_button)
-	action_button.hide()
+	var character_create_ui: Dictionary = HHCharacterCreatePresenter.build(
+		content_box,
+		login_screen,
+		_on_race_selected,
+		_on_create_character_pressed
+	)
+	character_title_label = character_create_ui["title"]
+	character_input = character_create_ui["name_input"]
+	race_label_control = character_create_ui["race_label"]
+	race_select = character_create_ui["race_select"]
+	cultivation_preview = character_create_ui["cultivation_preview"]
+	world_label_control = character_create_ui["world_label"]
+	world_select = character_create_ui["world_select"]
+	action_button = character_create_ui["action_button"]
 	status_label = Label.new()
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.custom_minimum_size.y = 38
@@ -326,42 +340,14 @@ func _build_ui() -> void:
 	http.timeout = 12.0
 	add_child(http)
 	http.request_completed.connect(_on_http_completed)
+	_build_register_modal()
+	_build_auth_loading_overlay()
 
-func _style_login_input(field: LineEdit) -> void:
-	field.custom_minimum_size.y = 44
-	field.add_theme_color_override("font_color", Color("#edf2f5"))
-	field.add_theme_color_override("font_placeholder_color", Color("#8295a4"))
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color("#172633")
-	normal.border_color = Color("#3d5365")
-	normal.set_border_width_all(1)
-	normal.set_corner_radius_all(7)
-	normal.content_margin_left = 12
-	normal.content_margin_right = 12
-	var focus := normal.duplicate() as StyleBoxFlat
-	focus.border_color = Color("#c4a36d")
-	field.add_theme_stylebox_override("normal", normal)
-	field.add_theme_stylebox_override("focus", focus)
 
-func _style_login_button(button: Button, primary: bool) -> void:
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color("#9c7947") if primary else Color("#263a49")
-	normal.border_color = Color("#d0b27c") if primary else Color("#455c6e")
-	normal.set_border_width_all(1)
-	normal.set_corner_radius_all(8)
-	normal.content_margin_left = 12
-	normal.content_margin_right = 12
-	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color("#b18d58") if primary else Color("#344c5d")
-	button.add_theme_stylebox_override("normal", normal)
-	button.add_theme_stylebox_override("hover", hover)
-	button.add_theme_stylebox_override("pressed", hover)
-	button.add_theme_color_override("font_color", Color("#fff8eb") if primary else Color("#d7e1e8"))
-	button.add_theme_font_size_override("font_size", 14)
 
 func _build_reincarnation_ui() -> void:
 	details_toggle_button = Button.new()
-	details_toggle_button.text = "展开灵魂档案与轮回功能"
+	details_toggle_button.text = "展开灵魂档案与转生功能"
 	details_toggle_button.visible = false
 	details_toggle_button.pressed.connect(_toggle_soul_details)
 	content_box.add_child(details_toggle_button)
@@ -369,112 +355,48 @@ func _build_reincarnation_ui() -> void:
 	details_container.add_theme_constant_override("separation", 10)
 	content_box.add_child(details_container)
 	details_container.hide()
-	var separator := HSeparator.new()
-	details_container.add_child(separator)
-	var title := Label.new()
-	title.text = "主动轮回 · 创建下一世肉身"
-	title.add_theme_font_size_override("font_size", 18)
-	details_container.add_child(title)
-	reincarnation_status_label = Label.new()
-	reincarnation_status_label.text = "完成冥界试炼并达到聚灵境后，可在轮回殿申请投胎。"
-	reincarnation_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	details_container.add_child(reincarnation_status_label)
-	reincarnation_name_input = LineEdit.new()
-	reincarnation_name_input.placeholder_text = "新肉身名称（2–24 个字符）"
-	reincarnation_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	details_container.add_child(reincarnation_name_input)
-	reincarnation_race_select = OptionButton.new()
-	reincarnation_race_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	reincarnation_race_select.item_selected.connect(_on_reincarnation_race_selected)
-	details_container.add_child(reincarnation_race_select)
-	reincarnation_route_label = Label.new()
-	reincarnation_route_label.text = "选择出生路线（由中心服配置）"
-	details_container.add_child(reincarnation_route_label)
-	reincarnation_route_select = OptionButton.new()
-	reincarnation_route_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	reincarnation_route_select.item_selected.connect(_update_reincarnation_route_description)
-	details_container.add_child(reincarnation_route_select)
-	reincarnation_route_description = Label.new()
-	reincarnation_route_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	reincarnation_route_description.add_theme_color_override("font_color", Color("#aab6cc"))
-	details_container.add_child(reincarnation_route_description)
-	reincarnation_inheritance_label = Label.new()
-	reincarnation_inheritance_label.text = "选择种族后，将显示灵魂吞噬资质对下一世出生属性的影响。"
-	reincarnation_inheritance_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	reincarnation_inheritance_label.add_theme_color_override("font_color", Color("#d7c59a"))
-	details_container.add_child(reincarnation_inheritance_label)
-	reincarnation_check_button = Button.new()
-	reincarnation_check_button.text = "查询投胎资格"
-	reincarnation_check_button.pressed.connect(_check_reincarnation_eligibility)
-	details_container.add_child(reincarnation_check_button)
-	reincarnation_submit_button = Button.new()
-	reincarnation_submit_button.text = "确认创建新肉身"
-	reincarnation_submit_button.disabled = true
-	reincarnation_submit_button.pressed.connect(func(): reincarnation_confirm.popup_centered())
-	details_container.add_child(reincarnation_submit_button)
-	reincarnation_confirm = ConfirmationDialog.new()
-	reincarnation_confirm.title = "确认主动轮回"
-	reincarnation_confirm.dialog_text = "此操作不可撤销：当前肉身将归档为前世，并为同一灵魂创建新的肉身。灵魂经验、功德、业力会保留。是否继续？"
-	reincarnation_confirm.confirmed.connect(_submit_reincarnation)
-	add_child(reincarnation_confirm)
-	for control in [title, reincarnation_status_label, reincarnation_name_input, reincarnation_race_select, reincarnation_route_label, reincarnation_route_select, reincarnation_route_description, reincarnation_inheritance_label, reincarnation_check_button, reincarnation_submit_button]:
-		control.hide()
-	life_history_title = Label.new()
-	life_history_title.text = "灵魂历世档案"
-	life_history_title.add_theme_font_size_override("font_size", 18)
-	details_container.add_child(life_history_title)
-	life_history_status = Label.new()
-	life_history_status.text = "登录后读取同一灵魂的历世记录。"
-	life_history_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	details_container.add_child(life_history_status)
-	life_history_box = VBoxContainer.new()
-	life_history_box.add_theme_constant_override("separation", 8)
-	details_container.add_child(life_history_box)
-	life_history_refresh_button = Button.new()
-	life_history_refresh_button.text = "刷新历世档案"
-	life_history_refresh_button.pressed.connect(_request_life_history)
-	details_container.add_child(life_history_refresh_button)
-	for control in [life_history_title, life_history_status, life_history_box, life_history_refresh_button]:
-		control.hide()
-	soul_memory_title = Label.new()
-	soul_memory_title.text = "前世记忆 · 灵魂深处"
-	soul_memory_title.add_theme_font_size_override("font_size", 18)
-	details_container.add_child(soul_memory_title)
-	soul_memory_status = Label.new()
-	soul_memory_status.text = "部分前世记忆需要更高的灵魂境界才能稳定显现。"
-	soul_memory_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	details_container.add_child(soul_memory_status)
-	soul_memory_box = VBoxContainer.new()
-	soul_memory_box.add_theme_constant_override("separation", 8)
-	details_container.add_child(soul_memory_box)
-	soul_memory_refresh_button = Button.new()
-	soul_memory_refresh_button.text = "感知前世记忆"
-	soul_memory_refresh_button.pressed.connect(_request_soul_memories)
-	details_container.add_child(soul_memory_refresh_button)
-	for control in [soul_memory_title, soul_memory_status, soul_memory_box, soul_memory_refresh_button]:
-		control.hide()
-	soul_fate_title = Label.new()
-	soul_fate_title.text = "因果簿 · 功德与业力"
-	soul_fate_title.add_theme_font_size_override("font_size", 18)
-	details_container.add_child(soul_fate_title)
-	soul_fate_status = Label.new()
-	soul_fate_status.text = "功德与业力属于灵魂，轮回后不会清零。"
-	soul_fate_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	details_container.add_child(soul_fate_status)
-	soul_fate_box = VBoxContainer.new()
-	soul_fate_box.add_theme_constant_override("separation", 4)
-	details_container.add_child(soul_fate_box)
-	soul_fate_refresh_button = Button.new()
-	soul_fate_refresh_button.text = "查看因果记录"
-	soul_fate_refresh_button.pressed.connect(_request_soul_fate)
-	details_container.add_child(soul_fate_refresh_button)
-	for control in [soul_fate_title, soul_fate_status, soul_fate_box, soul_fate_refresh_button]:
-		control.hide()
+	var reincarnation_ui: Dictionary = HHReincarnationPresenter.build(
+		details_container,
+		self,
+		_on_reincarnation_race_selected,
+		_update_reincarnation_route_description,
+		_check_reincarnation_eligibility,
+		_submit_reincarnation
+	)
+	reincarnation_status_label = reincarnation_ui["status"]
+	reincarnation_name_input = reincarnation_ui["name_input"]
+	reincarnation_race_select = reincarnation_ui["race_select"]
+	reincarnation_race_unlock_label = reincarnation_ui["race_unlock_label"]
+	reincarnation_route_select = reincarnation_ui["route_select"]
+	reincarnation_route_label = reincarnation_ui["route_label"]
+	reincarnation_route_description = reincarnation_ui["route_description"]
+	reincarnation_inheritance_label = reincarnation_ui["inheritance_label"]
+	reincarnation_check_button = reincarnation_ui["check_button"]
+	reincarnation_submit_button = reincarnation_ui["submit_button"]
+	reincarnation_confirm = reincarnation_ui["confirm_dialog"]
+	var archive_ui: Dictionary = HHSoulArchivePresenter.build(
+		details_container,
+		_request_life_history,
+		_request_soul_memories,
+		_request_soul_fate
+	)
+	life_history_title = archive_ui["life_title"]
+	life_history_status = archive_ui["life_status"]
+	life_history_box = archive_ui["life_box"]
+	life_history_refresh_button = archive_ui["life_refresh"]
+	soul_memory_title = archive_ui["memory_title"]
+	soul_memory_status = archive_ui["memory_status"]
+	soul_memory_box = archive_ui["memory_box"]
+	soul_memory_refresh_button = archive_ui["memory_refresh"]
+	soul_fate_title = archive_ui["fate_title"]
+	soul_fate_status = archive_ui["fate_status"]
+	soul_fate_box = archive_ui["fate_box"]
+	soul_fate_refresh_button = archive_ui["fate_refresh"]
 
 func _toggle_soul_details() -> void:
 	details_expanded = not details_expanded
 	details_container.visible = details_expanded
-	details_toggle_button.text = "收起灵魂档案与轮回功能" if details_expanded else "展开灵魂档案与轮回功能"
+	details_toggle_button.text = "收起灵魂档案与转生功能" if details_expanded else "展开灵魂档案与轮回功能"
 
 func _show_authenticated_workspace() -> void:
 	for control in auth_controls:
@@ -492,6 +414,11 @@ func _show_authenticated_workspace() -> void:
 	details_expanded = false
 
 func _show_login_screen() -> void:
+	_hide_auth_loading()
+	if is_instance_valid(register_overlay):
+		register_overlay.hide()
+	if is_instance_valid(login_screen):
+		login_screen.show()
 	for control in auth_controls:
 		control.show()
 	for control in login_brand_controls:
@@ -515,43 +442,18 @@ func _show_login_screen() -> void:
 		details_container.hide()
 
 
-func _process(delta: float) -> void:
-	if is_instance_valid(lobby_root) and lobby_root.visible and is_instance_valid(lobby_preview_root) and not lobby_preview_dragging:
-		lobby_preview_root.rotation.y += delta * 0.12
 
 func _build_lobby_ui() -> void:
-	lobby_root = Control.new()
-	lobby_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	lobby_root = GAME_LOBBY_SCENE.instantiate() as Control
+	if lobby_root == null:
+		push_error("Failed to instantiate GameLobby scene.")
+		return
 	lobby_root.hide()
 	add_child(lobby_root)
-
-	var backdrop := ColorRect.new()
-	backdrop.color = Color("#080d18")
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	lobby_root.add_child(backdrop)
-
-	var margins := MarginContainer.new()
-	margins.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margins.add_theme_constant_override("margin_left", 28)
-	margins.add_theme_constant_override("margin_top", 22)
-	margins.add_theme_constant_override("margin_right", 28)
-	margins.add_theme_constant_override("margin_bottom", 22)
-	lobby_root.add_child(margins)
-
-	var panel := PanelContainer.new()
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = Color("#111a29")
-	panel_style.border_color = Color("#34445d")
-	panel_style.set_border_width_all(1)
-	panel_style.set_corner_radius_all(12)
-	panel.add_theme_stylebox_override("panel", panel_style)
-	margins.add_child(panel)
-
-	var layout := VBoxContainer.new()
-	layout.add_theme_constant_override("separation", 14)
-	panel.add_child(layout)
+	var layout := lobby_root.call("build_shell") as VBoxContainer
+	if layout == null:
+		push_error("GameLobby scene failed to build its shell.")
+		return
 
 	var header := HBoxContainer.new()
 	header.custom_minimum_size.y = 42
@@ -570,11 +472,24 @@ func _build_lobby_ui() -> void:
 	subtitle.add_theme_font_size_override("font_size", 11)
 	subtitle.add_theme_color_override("font_color", Color("#8497b2"))
 	heading_group.add_child(subtitle)
-	var account := Label.new()
-	account.text = "角色大厅"
-	account.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	account.add_theme_color_override("font_color", Color("#c5a76d"))
-	header.add_child(account)
+	var header_actions := HBoxContainer.new()
+	header_actions.add_theme_constant_override("separation", 8)
+	header.add_child(header_actions)
+	lobby_account_label = Label.new()
+	lobby_account_label.text = "账号："
+	lobby_account_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lobby_account_label.add_theme_color_override("font_color", Color("#c5a76d"))
+	header_actions.add_child(lobby_account_label)
+	lobby_switch_account_button = Button.new()
+	lobby_switch_account_button.text = "切换账号"
+	lobby_switch_account_button.pressed.connect(_on_switch_account_pressed)
+	lobby_root.call("style_button", lobby_switch_account_button, false)
+	header_actions.add_child(lobby_switch_account_button)
+	lobby_exit_button = Button.new()
+	lobby_exit_button.text = "退出游戏"
+	lobby_exit_button.pressed.connect(_on_exit_game_pressed)
+	lobby_root.call("style_button", lobby_exit_button, false)
+	header_actions.add_child(lobby_exit_button)
 	layout.add_child(HSeparator.new())
 
 	var body := BoxContainer.new()
@@ -587,10 +502,10 @@ func _build_lobby_ui() -> void:
 	get_viewport().size_changed.connect(_on_lobby_viewport_resized)
 
 	var preview_panel := PanelContainer.new()
-	preview_panel.custom_minimum_size = Vector2(260, 0)
+	preview_panel.custom_minimum_size = Vector2(320, 0)
 	preview_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	preview_panel.size_flags_stretch_ratio = 0.82
+	preview_panel.size_flags_stretch_ratio = 0.92
 	var preview_style := StyleBoxFlat.new()
 	preview_style.bg_color = Color("#0b1423")
 	preview_style.border_color = Color("#293b55")
@@ -612,7 +527,6 @@ func _build_lobby_ui() -> void:
 	preview_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview_container.stretch = true
 	preview_container.mouse_filter = Control.MOUSE_FILTER_STOP
-	preview_container.gui_input.connect(_on_lobby_preview_input)
 	preview_column.add_child(preview_container)
 	var preview_viewport := SubViewport.new()
 	preview_viewport.size = Vector2i(560, 680)
@@ -621,7 +535,9 @@ func _build_lobby_ui() -> void:
 	preview_container.add_child(preview_viewport)
 	lobby_preview_root = Node3D.new()
 	lobby_preview_root.name = "CharacterPreview"
+	lobby_preview_root.set_script(HHCharacterPreviewController)
 	preview_viewport.add_child(lobby_preview_root)
+	preview_container.gui_input.connect(Callable(lobby_preview_root, "handle_gui_input"))
 	var preview_world := WorldEnvironment.new()
 	var preview_environment := Environment.new()
 	preview_environment.background_mode = Environment.BG_COLOR
@@ -632,6 +548,7 @@ func _build_lobby_ui() -> void:
 	preview_world.environment = preview_environment
 	lobby_preview_root.add_child(preview_world)
 	var preview_camera := Camera3D.new()
+	preview_camera.name = "PreviewCamera"
 	preview_camera.position = Vector3(0.0, 1.48, 4.7)
 	preview_camera.look_at_from_position(preview_camera.position, Vector3(0.0, 1.12, 0.0), Vector3.UP)
 	preview_camera.current = true
@@ -648,7 +565,7 @@ func _build_lobby_ui() -> void:
 	lobby_preview_root.add_child(rim_light)
 	_build_lobby_preview_model()
 	var preview_hint := Label.new()
-	preview_hint.text = "按住鼠标左键拖动旋转 · 自动展示角色外观"
+	preview_hint.text = "拖动旋转 · 滚轮缩放 · 右键复位 · 自动待机展示"
 	preview_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	preview_hint.add_theme_font_size_override("font_size", 11)
 	preview_hint.add_theme_color_override("font_color", Color("#8497b2"))
@@ -657,22 +574,63 @@ func _build_lobby_ui() -> void:
 	var info_panel := PanelContainer.new()
 	info_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	info_panel.size_flags_stretch_ratio = 1.18
+	info_panel.size_flags_stretch_ratio = 1.25
 	info_panel.custom_minimum_size.x = 0
 	var info_style := StyleBoxFlat.new()
 	info_style.bg_color = Color("#151f30")
 	info_style.set_corner_radius_all(10)
 	info_panel.add_theme_stylebox_override("panel", info_style)
 	body.add_child(info_panel)
-	var info_scroll := ScrollContainer.new()
-	info_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	info_panel.add_child(info_scroll)
+	lobby_tabs = TabContainer.new()
+	lobby_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lobby_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lobby_tabs.add_theme_constant_override("side_margin", 8)
+	info_panel.add_child(lobby_tabs)
+
+	var destiny_scroll := ScrollContainer.new()
+	destiny_scroll.name = "此时命格"
+	destiny_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	destiny_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	destiny_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lobby_tabs.add_child(destiny_scroll)
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.add_theme_constant_override("separation", 10)
-	info_scroll.add_child(info)
+	destiny_scroll.add_child(info)
+
+	var soul_scroll := ScrollContainer.new()
+	soul_scroll.name = "灵魂档案"
+	soul_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	soul_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	soul_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lobby_tabs.add_child(soul_scroll)
+	var soul_content := VBoxContainer.new()
+	soul_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	soul_content.add_theme_constant_override("separation", 8)
+	soul_scroll.add_child(soul_content)
+	lobby_details_host = soul_content
+
+	var attributes_scroll := ScrollContainer.new()
+	attributes_scroll.name = "属性与状态"
+	attributes_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	attributes_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	attributes_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lobby_tabs.add_child(attributes_scroll)
+	var attributes_content := VBoxContainer.new()
+	attributes_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	attributes_content.add_theme_constant_override("separation", 10)
+	attributes_scroll.add_child(attributes_content)
+
+	var equipment_scroll_page := ScrollContainer.new()
+	equipment_scroll_page.name = "装备管理"
+	equipment_scroll_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	equipment_scroll_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	equipment_scroll_page.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lobby_tabs.add_child(equipment_scroll_page)
+	var equipment_content := VBoxContainer.new()
+	equipment_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	equipment_content.add_theme_constant_override("separation", 8)
+	equipment_scroll_page.add_child(equipment_content)
 	var section := Label.new()
 	section.text = "此世命格"
 	section.add_theme_color_override("font_color", Color("#c5a76d"))
@@ -737,65 +695,65 @@ func _build_lobby_ui() -> void:
 	lobby_equipment_status_label = Label.new()
 	lobby_equipment_status_label.text = "装备外观：正在读取……"
 	lobby_equipment_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lobby_status_label.add_theme_color_override("font_color", Color("#aab6cc"))
+	info.add_child(lobby_status_label)
+
+	# Split character identity and combat attributes into dedicated tabs.
+	for control in [lobby_level_label, lobby_progress_label, lobby_cultivation_label, lobby_cultivation_bar, lobby_points_label, stats_heading, lobby_stats_grid]:
+		info.remove_child(control)
+		attributes_content.add_child(control)
+	lobby_equipment_status_label = Label.new()
+	lobby_equipment_status_label.text = "装备外观：正在读取……"
+	lobby_equipment_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lobby_equipment_status_label.add_theme_color_override("font_color", Color("#c5a76d"))
-	info.add_child(lobby_equipment_status_label)
+	equipment_content.add_child(lobby_equipment_status_label)
+
+	if is_instance_valid(details_toggle_button):
+		if details_toggle_button.get_parent() != null:
+			details_toggle_button.get_parent().remove_child(details_toggle_button)
+		soul_content.add_child(details_toggle_button)
+		details_toggle_button.hide()
+	if is_instance_valid(details_container):
+		if details_container.get_parent() != null:
+			details_container.get_parent().remove_child(details_container)
+		soul_content.add_child(details_container)
+		details_container.show()
 
 	layout.add_child(HSeparator.new())
 	var footer := HBoxContainer.new()
 	footer.custom_minimum_size.y = 52
 	footer.add_theme_constant_override("separation", 10)
 	layout.add_child(footer)
-	var archive_button := Button.new()
-	archive_button.text = "灵魂档案 / 轮回"
-	archive_button.custom_minimum_size = Vector2(160, 46)
-	archive_button.pressed.connect(_toggle_lobby_details)
-	_style_lobby_button(archive_button, false)
-	footer.add_child(archive_button)
-	var equipment_button := Button.new()
-	equipment_button.text = "装备管理"
-	equipment_button.custom_minimum_size = Vector2(120, 46)
-	equipment_button.pressed.connect(_toggle_lobby_equipment_panel)
-	_style_lobby_button(equipment_button, false)
-	footer.add_child(equipment_button)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(spacer)
 	lobby_enter_button = Button.new()
-	lobby_enter_button.text = "进入世界"
+	lobby_enter_button.text = "进入游戏"
 	lobby_enter_button.custom_minimum_size = Vector2(220, 48)
 	lobby_enter_button.pressed.connect(_on_create_character_pressed)
-	_style_lobby_button(lobby_enter_button, true)
+	lobby_root.call("style_button", lobby_enter_button, true)
 	footer.add_child(lobby_enter_button)
 
 	lobby_equipment_panel = PanelContainer.new()
 	lobby_equipment_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lobby_equipment_panel.custom_minimum_size.y = 150
-	lobby_equipment_panel.hide()
-	layout.add_child(lobby_equipment_panel)
+	lobby_equipment_panel.custom_minimum_size.y = 0
+	equipment_content.add_child(lobby_equipment_panel)
 	var equipment_scroll := ScrollContainer.new()
-	equipment_scroll.custom_minimum_size.y = 145
 	equipment_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	equipment_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	equipment_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	lobby_equipment_panel.add_child(equipment_scroll)
 	lobby_equipment_list = VBoxContainer.new()
 	lobby_equipment_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	equipment_scroll.add_child(lobby_equipment_list)
 
-	lobby_details_host = VBoxContainer.new()
-	lobby_details_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lobby_details_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	lobby_details_host.add_theme_constant_override("separation", 8)
-	lobby_details_host.hide()
-	layout.add_child(lobby_details_host)
-	if is_instance_valid(details_toggle_button):
-		if details_toggle_button.get_parent() != null:
-			details_toggle_button.get_parent().remove_child(details_toggle_button)
-		lobby_details_host.add_child(details_toggle_button)
-	if is_instance_valid(details_container):
-		if details_container.get_parent() != null:
-			details_container.get_parent().remove_child(details_container)
-		lobby_details_host.add_child(details_container)
 
+	_build_lobby_loading_overlay()
+	exit_game_dialog = ConfirmationDialog.new()
+	exit_game_dialog.title = "退出洪荒世界"
+	exit_game_dialog.dialog_text = "确定退出游戏并返回桌面吗？"
+	exit_game_dialog.confirmed.connect(func(): get_tree().quit())
+	lobby_root.add_child(exit_game_dialog)
 
 func _on_lobby_viewport_resized() -> void:
 	if not is_instance_valid(lobby_body_container) or lobby_body_container.get_child_count() < 1:
@@ -804,340 +762,20 @@ func _on_lobby_viewport_resized() -> void:
 	lobby_body_container.vertical = compact
 	var preview_panel := lobby_body_container.get_child(0) as Control
 	if is_instance_valid(preview_panel):
-		preview_panel.custom_minimum_size = Vector2(0, 300) if compact else Vector2(260, 0)
+		preview_panel.custom_minimum_size = Vector2(0, 320) if compact else Vector2(320, 0)
 
 
-func _style_lobby_button(button: Button, primary: bool) -> void:
-	button.custom_minimum_size.y = maxi(int(button.custom_minimum_size.y), 44)
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color("#9c7947") if primary else Color("#1c2b3d")
-	normal.border_color = Color("#d0b27c") if primary else Color("#40566d")
-	normal.set_border_width_all(1)
-	normal.set_corner_radius_all(8)
-	normal.content_margin_left = 14
-	normal.content_margin_right = 14
-	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color("#b18d58") if primary else Color("#2b4055")
-	button.add_theme_stylebox_override("normal", normal)
-	button.add_theme_stylebox_override("hover", hover)
-	button.add_theme_stylebox_override("pressed", hover)
-	button.add_theme_stylebox_override("disabled", normal)
-	button.add_theme_color_override("font_color", Color("#fff8eb") if primary else Color("#cbd8e2"))
-	button.add_theme_font_size_override("font_size", 14)
+
 
 
 func _build_lobby_preview_model() -> void:
-	if not is_instance_valid(lobby_preview_root):
-		return
-	for child in lobby_preview_root.get_children():
-		if child is MeshInstance3D or child.name == "CharacterModel":
-			child.queue_free()
-	var model := Node3D.new()
-	model.name = "CharacterModel"
-	lobby_preview_root.add_child(model)
-	var robe_color := Color("#243d59")
-	var trim_color := Color("#c9a86b")
-	var skin_color := Color("#d6b59a")
-	var race_id := str(current_character.get("race_id", "human")).to_lower()
-	var race_kind := "human"
-	if race_id == "demon" or race_id.contains("yao"):
-		race_kind = "demon"
-		robe_color = Color("#512d3d")
-		trim_color = Color("#d18a58")
-		skin_color = Color("#a97870")
-	elif race_id == "dragon" or race_id.contains("long"):
-		race_kind = "dragon"
-		robe_color = Color("#24504b")
-		trim_color = Color("#d7bd72")
-		skin_color = Color("#8bb8a7")
-	elif race_id == "witch" or race_id.contains("wu"):
-		race_kind = "witch"
-		robe_color = Color("#493b2b")
-		trim_color = Color("#b58b50")
-		skin_color = Color("#b99579")
-	elif race_id.contains("spirit") or race_id.contains("ling"):
-		race_kind = "spirit"
-		robe_color = Color("#344b67")
-		trim_color = Color("#80c9df")
-		skin_color = Color("#b8d3dc")
-	var robe_material := StandardMaterial3D.new()
-	robe_material.albedo_color = robe_color
-	robe_material.metallic = 0.22
-	robe_material.roughness = 0.42
-	var skin_material := StandardMaterial3D.new()
-	skin_material.albedo_color = skin_color
-	skin_material.roughness = 0.72
-	var trim_material := StandardMaterial3D.new()
-	trim_material.albedo_color = trim_color
-	trim_material.metallic = 0.48
-	trim_material.roughness = 0.3
-	var hair_material := StandardMaterial3D.new()
-	hair_material.albedo_color = Color("#171c2b")
-	var robe := MeshInstance3D.new()
-	var robe_mesh := CylinderMesh.new()
-	robe_mesh.top_radius = 0.28
-	robe_mesh.bottom_radius = 0.48
-	robe_mesh.height = 1.25
-	robe.mesh = robe_mesh
-	robe.position.y = 0.78
-	robe.material_override = robe_material
-	model.add_child(robe)
-	var torso := MeshInstance3D.new()
-	var torso_mesh := CapsuleMesh.new()
-	torso_mesh.radius = 0.31
-	torso_mesh.height = 0.9
-	if race_kind == "witch":
-		torso_mesh.radius = 0.39
-		torso_mesh.height = 0.98
-	elif race_kind == "dragon":
-		torso_mesh.radius = 0.34
-	torso.mesh = torso_mesh
-	torso.position.y = 1.36
-	torso.material_override = robe_material
-	model.add_child(torso)
-	var head := MeshInstance3D.new()
-	var head_mesh := SphereMesh.new()
-	head_mesh.radius = 0.22
-	head_mesh.height = 0.44
-	head.mesh = head_mesh
-	head.position.y = 2.0
-	head.material_override = skin_material
-	model.add_child(head)
-	var hair := MeshInstance3D.new()
-	var hair_mesh := SphereMesh.new()
-	hair_mesh.radius = 0.235
-	hair_mesh.height = 0.25
-	hair.mesh = hair_mesh
-	hair.position = Vector3(0.0, 2.16, -0.025)
-	hair.material_override = hair_material
-	model.add_child(hair)
-	if race_kind == "demon" or race_kind == "dragon":
-		for side in [-1.0, 1.0]:
-			var horn := MeshInstance3D.new()
-			var horn_mesh := CylinderMesh.new()
-			horn_mesh.top_radius = 0.015
-			horn_mesh.bottom_radius = 0.105 if race_kind == "demon" else 0.085
-			horn_mesh.height = 0.42 if race_kind == "demon" else 0.32
-			horn.mesh = horn_mesh
-			horn.position = Vector3(side * 0.16, 2.34, -0.015)
-			horn.rotation.z = side * -0.32
-			horn.material_override = trim_material
-			model.add_child(horn)
-	if race_kind == "dragon":
-		for side in [-1.0, 1.0]:
-			var scale_plate := MeshInstance3D.new()
-			var scale_mesh := SphereMesh.new()
-			scale_mesh.radius = 0.16
-			scale_mesh.height = 0.09
-			scale_plate.mesh = scale_mesh
-			scale_plate.position = Vector3(side * 0.29, 1.55, 0.12)
-			scale_plate.material_override = trim_material
-			model.add_child(scale_plate)
-		var tail := MeshInstance3D.new()
-		var tail_mesh := CapsuleMesh.new()
-		tail_mesh.radius = 0.11
-		tail_mesh.height = 0.92
-		tail.mesh = tail_mesh
-		tail.position = Vector3(0.0, 0.42, -0.52)
-		tail.rotation.x = -0.9
-		tail.material_override = robe_material
-		model.add_child(tail)
-	if race_kind == "witch":
-		for side in [-1.0, 1.0]:
-			var shoulder := MeshInstance3D.new()
-			var shoulder_mesh := SphereMesh.new()
-			shoulder_mesh.radius = 0.25
-			shoulder_mesh.height = 0.22
-			shoulder.mesh = shoulder_mesh
-			shoulder.position = Vector3(side * 0.34, 1.63, 0.0)
-			shoulder.material_override = trim_material
-			model.add_child(shoulder)
-	if race_kind == "spirit":
-		var spirit_aura := MeshInstance3D.new()
-		var aura_mesh := TorusMesh.new()
-		aura_mesh.inner_radius = 0.52
-		aura_mesh.outer_radius = 0.56
-		spirit_aura.mesh = aura_mesh
-		spirit_aura.position.y = 1.28
-		spirit_aura.rotation.x = 0.35
-		spirit_aura.material_override = trim_material
-		model.add_child(spirit_aura)
-	for side in [-1.0, 1.0]:
-		var arm := MeshInstance3D.new()
-		var arm_mesh := CapsuleMesh.new()
-		arm_mesh.radius = 0.105
-		arm_mesh.height = 0.78
-		arm.mesh = arm_mesh
-		arm.position = Vector3(side * 0.39, 1.32, 0.0)
-		arm.rotation.z = side * -0.18
-		arm.material_override = robe_material
-		model.add_child(arm)
-		var cuff := MeshInstance3D.new()
-		var cuff_mesh := SphereMesh.new()
-		cuff_mesh.radius = 0.12
-		cuff_mesh.height = 0.12
-		cuff.mesh = cuff_mesh
-		cuff.position = Vector3(side * 0.45, 0.98, 0.0)
-		cuff.material_override = trim_material
-		model.add_child(cuff)
-	var sash := MeshInstance3D.new()
-	var sash_mesh := TorusMesh.new()
-	sash_mesh.inner_radius = 0.285
-	sash_mesh.outer_radius = 0.32
-	sash.mesh = sash_mesh
-	sash.position.y = 1.05
-	sash.rotation.x = PI / 2.0
-	sash.material_override = trim_material
-	model.add_child(sash)
-	var platform := MeshInstance3D.new()
-	var platform_mesh := CylinderMesh.new()
-	platform_mesh.top_radius = 0.82
-	platform_mesh.bottom_radius = 0.82
-	platform_mesh.height = 0.08
-	platform.mesh = platform_mesh
-	platform.position.y = 0.02
-	platform.material_override = trim_material
-	model.add_child(platform)
-
-	# Equipment is a visual-only lobby representation. Server inventory/equipment
-	# remains authoritative; preview overrides exist only in this local lobby view.
-	var preview_equipment: Array = []
-	var preview_slot := str(lobby_preview_equipment_item.get("equipment_slot", lobby_preview_equipment_item.get("slot", "")))
-	for equipped_variant in lobby_equipment:
-		if not (equipped_variant is Dictionary):
-			continue
-		var equipped_slot := str(equipped_variant.get("slot", ""))
-		if not lobby_preview_equipment_item.is_empty() and equipped_slot == preview_slot:
-			continue
-		preview_equipment.append(equipped_variant)
-	if not lobby_preview_equipment_item.is_empty() and not preview_slot.is_empty():
-		var preview_item := lobby_preview_equipment_item.duplicate(true)
-		preview_item["slot"] = preview_slot
-		preview_equipment.append(preview_item)
-	for equipped_variant in preview_equipment:
-		if not (equipped_variant is Dictionary):
-			continue
-		var equipped: Dictionary = equipped_variant
-		var slot := str(equipped.get("slot", ""))
-		var quality := clampi(int(equipped.get("quality", 1)), 1, 5)
-		var visual_key := (str(equipped.get("icon_key", "")) + " " + str(equipped.get("name", ""))).to_lower()
-		var item_material := StandardMaterial3D.new()
-		item_material.albedo_color = _equipment_quality_color(quality)
-		item_material.metallic = 0.58
-		item_material.roughness = 0.28
-		match slot:
-			"weapon":
-				if visual_key.contains("staff") or visual_key.contains("杖"):
-					var staff := MeshInstance3D.new()
-					var staff_mesh := CylinderMesh.new()
-					staff_mesh.top_radius = 0.035
-					staff_mesh.bottom_radius = 0.055
-					staff_mesh.height = 1.38
-					staff.mesh = staff_mesh
-					staff.position = Vector3(0.67, 1.12, 0.02)
-					staff.material_override = item_material
-					model.add_child(staff)
-					var staff_gem := MeshInstance3D.new()
-					var gem_mesh := SphereMesh.new()
-					gem_mesh.radius = 0.13
-					gem_mesh.height = 0.18
-					staff_gem.mesh = gem_mesh
-					staff_gem.position = Vector3(0.67, 1.88, 0.02)
-					staff_gem.material_override = trim_material
-					model.add_child(staff_gem)
-				else:
-					var weapon := MeshInstance3D.new()
-					var blade := BoxMesh.new()
-					if visual_key.contains("axe") or visual_key.contains("斧"):
-						blade.size = Vector3(0.24, 0.48, 0.075)
-					elif visual_key.contains("spear") or visual_key.contains("槍") or visual_key.contains("枪"):
-						blade.size = Vector3(0.055, 1.22, 0.045)
-					elif visual_key.contains("heavy") or visual_key.contains("重剑") or visual_key.contains("great"):
-						blade.size = Vector3(0.14, 1.08, 0.065)
-					else:
-						blade.size = Vector3(0.075, 0.92, 0.035)
-					weapon.mesh = blade
-					weapon.position = Vector3(0.67, 1.18, 0.02)
-					weapon.rotation.z = -0.28
-					weapon.material_override = item_material
-					model.add_child(weapon)
-				if not (visual_key.contains("staff") or visual_key.contains("杖")):
-					var guard := MeshInstance3D.new()
-					var guard_mesh := BoxMesh.new()
-					guard_mesh.size = Vector3(0.28, 0.055, 0.07)
-					guard.mesh = guard_mesh
-					guard.position = Vector3(0.67, 0.73, 0.02)
-					guard.rotation.z = -0.28
-					guard.material_override = trim_material
-					model.add_child(guard)
-			"head":
-				var helm := MeshInstance3D.new()
-				var helm_mesh := SphereMesh.new()
-				helm_mesh.radius = 0.255
-				helm_mesh.height = 0.19
-				helm.mesh = helm_mesh
-				helm.position.y = 2.22
-				helm.material_override = item_material
-				model.add_child(helm)
-				if visual_key.contains("crown") or visual_key.contains("冠") or visual_key.contains("王"):
-					for side in [-1.0, 1.0]:
-						var crown_spike := MeshInstance3D.new()
-						var spike_mesh := CylinderMesh.new()
-						spike_mesh.top_radius = 0.008
-						spike_mesh.bottom_radius = 0.045
-						spike_mesh.height = 0.24
-						crown_spike.mesh = spike_mesh
-						crown_spike.position = Vector3(side * 0.14, 2.4, 0.0)
-						crown_spike.rotation.z = side * -0.22
-						crown_spike.material_override = trim_material
-						model.add_child(crown_spike)
-			"chest":
-				var chest_guard := MeshInstance3D.new()
-				var chest_mesh := SphereMesh.new()
-				chest_mesh.radius = 0.34
-				chest_mesh.height = 0.68
-				chest_guard.mesh = chest_mesh
-				chest_guard.position = Vector3(0.0, 1.42, 0.17)
-				chest_guard.material_override = item_material
-				model.add_child(chest_guard)
-				if visual_key.contains("heavy") or visual_key.contains("重甲") or visual_key.contains("plate"):
-					for side in [-1.0, 1.0]:
-						var shoulder_plate := MeshInstance3D.new()
-						var plate_mesh := BoxMesh.new()
-						plate_mesh.size = Vector3(0.34, 0.2, 0.28)
-						shoulder_plate.mesh = plate_mesh
-						shoulder_plate.position = Vector3(side * 0.37, 1.62, 0.04)
-						shoulder_plate.material_override = item_material
-						model.add_child(shoulder_plate)
-			"legs":
-				for side in [-1.0, 1.0]:
-					var leg_guard := MeshInstance3D.new()
-					var leg_mesh := CapsuleMesh.new()
-					leg_mesh.radius = 0.14
-					leg_mesh.height = 0.62
-					leg_guard.mesh = leg_mesh
-					leg_guard.position = Vector3(side * 0.17, 0.39, 0.015)
-					leg_guard.material_override = item_material
-					model.add_child(leg_guard)
-			"boots":
-				for side in [-1.0, 1.0]:
-					var boot := MeshInstance3D.new()
-					var boot_mesh := BoxMesh.new()
-					boot_mesh.size = Vector3(0.25, 0.2, 0.38)
-					boot.mesh = boot_mesh
-					boot.position = Vector3(side * 0.19, 0.12, 0.06)
-					boot.material_override = item_material
-					model.add_child(boot)
-			"accessory":
-				var accessory := MeshInstance3D.new()
-				var accessory_mesh := TorusMesh.new()
-				accessory_mesh.inner_radius = 0.37
-				accessory_mesh.outer_radius = 0.405
-				accessory.mesh = accessory_mesh
-				accessory.position.y = 1.55
-				accessory.rotation.x = 0.45
-				accessory.material_override = item_material
-				model.add_child(accessory)
+	HHCharacterPreviewPresenter.build(
+		lobby_preview_root,
+		current_character,
+		lobby_equipment,
+		lobby_preview_equipment_item,
+		HHLobbyEquipmentPresenter
+	)
 
 func _preview_lobby_equipment(item: Dictionary) -> void:
 	var slot := str(item.get("equipment_slot", item.get("slot", "")))
@@ -1163,10 +801,10 @@ func _clear_lobby_equipment_preview() -> void:
 func _toggle_lobby_equipment_panel() -> void:
 	if not is_instance_valid(lobby_equipment_panel):
 		return
-	lobby_equipment_panel.visible = not lobby_equipment_panel.visible
-	if lobby_equipment_panel.visible:
-		_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/inventory", {}, true, "lobby_inventory")
-		_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/equipment", {}, true, "lobby_equipment")
+	if is_instance_valid(lobby_tabs):
+		lobby_tabs.current_tab = 3
+	_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/inventory", {}, true, "lobby_inventory")
+	_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/equipment", {}, true, "lobby_equipment")
 
 func _render_lobby_equipment_manager() -> void:
 	if not is_instance_valid(lobby_equipment_list):
@@ -1214,9 +852,9 @@ func _render_lobby_equipment_manager() -> void:
 		slot_title.add_theme_color_override("font_color", Color("#9eafc5"))
 		card_content.add_child(slot_title)
 		var item_name := Label.new()
-		item_name.text = str(equipped.get("name", "尚未装备")) + "  ·  " + _equipment_quality_name(int(equipped.get("quality", 0))) if not equipped.is_empty() else "尚未装备"
+		item_name.text = str(equipped.get("name", "尚未装备")) + "  ·  " + HHLobbyEquipmentPresenter.quality_name(int(equipped.get("quality", 0))) if not equipped.is_empty() else "尚未装备"
 		item_name.add_theme_font_size_override("font_size", 14)
-		item_name.add_theme_color_override("font_color", _equipment_quality_color(int(equipped.get("quality", 0))) if not equipped.is_empty() else Color("#748196"))
+		item_name.add_theme_color_override("font_color", HHLobbyEquipmentPresenter.quality_color(int(equipped.get("quality", 0))) if not equipped.is_empty() else Color("#748196"))
 		item_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		card_content.add_child(item_name)
 		var detail_row := HBoxContainer.new()
@@ -1225,7 +863,7 @@ func _render_lobby_equipment_manager() -> void:
 		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		detail_label.add_theme_font_size_override("font_size", 10)
 		detail_label.add_theme_color_override("font_color", Color("#9ed6b1"))
-		detail_label.text = _format_equipment_stat_summary(equipped.get("base_stats", {})) if not equipped.is_empty() else "等待装备"
+		detail_label.text = HHLobbyEquipmentPresenter.format_stat_summary(equipped.get("base_stats", {})) if not equipped.is_empty() else "等待装备"
 		detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail_row.add_child(detail_label)
 		if not equipped.is_empty():
@@ -1301,8 +939,8 @@ func _render_lobby_equipment_detail() -> void:
 	title.add_theme_font_size_override("font_size", 16)
 	lobby_equipment_list.add_child(title)
 	var item_name := Label.new()
-	item_name.text = str(lobby_equipment_detail.get("name", "未知装备")) + " · " + _equipment_quality_name(int(lobby_equipment_detail.get("quality", 0)))
-	item_name.add_theme_color_override("font_color", _equipment_quality_color(int(lobby_equipment_detail.get("quality", 0))))
+	item_name.text = str(lobby_equipment_detail.get("name", "未知装备")) + " · " + HHLobbyEquipmentPresenter.quality_name(int(lobby_equipment_detail.get("quality", 0)))
+	item_name.add_theme_color_override("font_color", HHLobbyEquipmentPresenter.quality_color(int(lobby_equipment_detail.get("quality", 0))))
 	item_name.add_theme_font_size_override("font_size", 15)
 	lobby_equipment_list.add_child(item_name)
 	var slot_names := {"weapon": "武器", "head": "头饰", "chest": "护甲", "legs": "护腿", "boots": "靴子", "accessory": "饰品"}
@@ -1330,7 +968,7 @@ func _render_lobby_equipment_detail() -> void:
 			var value := int(stats[key_variant])
 			var stat_line := Label.new()
 			var prefix := "+" if value > 0 else ""
-			stat_line.text = _equipment_stat_display_name(key) + "：" + prefix + str(value)
+			stat_line.text = HHLobbyEquipmentPresenter.stat_display_name(key) + "：" + prefix + str(value)
 			stat_line.add_theme_color_override("font_color", Color("#77c99a") if value > 0 else (Color("#e07878") if value < 0 else Color("#aeb8c8")))
 			lobby_equipment_list.add_child(stat_line)
 	else:
@@ -1347,15 +985,7 @@ func _clear_lobby_equipment_detail() -> void:
 	lobby_equipment_detail = {}
 	_render_lobby_equipment_manager()
 
-func _equipment_stat_display_name(key: String) -> String:
-	var labels := {
-		"attack": "攻击", "defense": "防御", "health": "生命", "max_health": "生命上限",
-		"mana": "灵力", "max_mana": "灵力上限", "spirit": "灵识", "strength": "力量",
-		"constitution": "体质", "agility": "敏捷", "vitality": "气血",
-		"intelligence": "灵识", "critical": "暴击", "critical_rate": "暴击率",
-		"speed": "速度", "move_speed": "移动速度"
-	}
-	return str(labels.get(key, key))
+
 
 func _select_lobby_equipment(item_id: String) -> void:
 	if lobby_equipment_busy:
@@ -1397,7 +1027,7 @@ func _equipment_set_effect_lines(equipped_by_slot: Dictionary) -> Array[String]:
 			if piece_count < required_pieces:
 				continue
 			var stats: Dictionary = tiers.get(str(required_pieces), {}) if tiers.get(str(required_pieces), {}) is Dictionary else {}
-			active_parts.append(str(required_pieces) + "件：" + _format_equipment_stat_summary(stats))
+			active_parts.append(str(required_pieces) + "件：" + HHLobbyEquipmentPresenter.format_stat_summary(stats))
 		var next_tier := 0
 		for required_pieces in tier_keys:
 			if piece_count < required_pieces:
@@ -1454,7 +1084,7 @@ func _render_lobby_equipment_comparison(equipped_by_slot: Dictionary) -> void:
 			var delta := new_value - old_value
 			var line := Label.new()
 			var delta_text := "持平" if delta == 0 else ("+" + str(delta) if delta > 0 else str(delta))
-			line.text = _equipment_stat_display_name(key) + "： " + str(old_value) + "  →  " + str(new_value) + "    (" + delta_text + ")"
+			line.text = HHLobbyEquipmentPresenter.stat_display_name(key) + "： " + str(old_value) + "  →  " + str(new_value) + "    (" + delta_text + ")"
 			line.add_theme_color_override("font_color", Color("#55c98a") if delta > 0 else (Color("#e07878") if delta < 0 else Color("#aeb8c8")))
 			lobby_equipment_list.add_child(line)
 	var current_set_lines := _equipment_set_effect_lines(equipped_by_slot)
@@ -1507,43 +1137,9 @@ func _request_lobby_unequip(slot: String) -> void:
 	_render_lobby_equipment_manager()
 	_enqueue(HTTPClient.METHOD_POST, "/api/v1/characters/current/equipment/unequip", {"slot": slot}, true, "lobby_unequip_action")
 
-func _format_equipment_stat_summary(raw_stats: Variant) -> String:
-	if not (raw_stats is Dictionary) or raw_stats.is_empty():
-		return "暂无属性加成"
-	var labels := {
-		"attack": "攻击", "defense": "防御", "strength": "力量",
-		"constitution": "体质", "agility": "敏捷", "spirit": "灵识",
-		"vitality": "气血", "max_health": "生命上限", "max_mana": "灵力上限"
-	}
-	var parts := PackedStringArray()
-	var keys: Array = raw_stats.keys()
-	keys.sort()
-	for key_variant in keys:
-		var key := str(key_variant)
-		var value := int(raw_stats[key_variant])
-		if value == 0:
-			continue
-		var prefix := "+" if value > 0 else ""
-		parts.append(str(labels.get(key, key)) + " " + prefix + str(value))
-	if parts.is_empty():
-		return "暂无属性加成"
-	return "  ·  ".join(parts)
 
-func _equipment_quality_name(quality: int) -> String:
-	match quality:
-		1: return "普通"
-		2: return "优秀"
-		3: return "精良"
-		4: return "稀有"
-		_: return "传说"
 
-func _equipment_quality_color(quality: int) -> Color:
-	match quality:
-		1: return Color("#b8c0cc")
-		2: return Color("#55b879")
-		3: return Color("#4b91dc")
-		4: return Color("#a66be0")
-		_: return Color("#e7ad4d")
+
 
 func _format_lobby_equipment_summary() -> String:
 	if lobby_equipment.is_empty():
@@ -1556,23 +1152,10 @@ func _format_lobby_equipment_summary() -> String:
 			names.append(str(slot_names.get(str(item.get("slot", "")), "装备")) + "·" + str(item.get("name", "未知")))
 	return "已穿戴：" + " / ".join(names)
 
-func _on_lobby_preview_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		lobby_preview_dragging = event.pressed
-		lobby_preview_last_mouse = event.position
-	elif event is InputEventMouseMotion and lobby_preview_dragging and is_instance_valid(lobby_preview_root):
-		var delta: Vector2 = event.position - lobby_preview_last_mouse
-		lobby_preview_root.rotation.y += delta.x * 0.012
-		lobby_preview_last_mouse = event.position
 
 func _toggle_lobby_details() -> void:
-	lobby_details_host.visible = not lobby_details_host.visible
-	if lobby_details_host.visible:
-		details_toggle_button.show()
-		details_container.hide()
-	else:
-		details_container.hide()
-		details_toggle_button.hide()
+	if is_instance_valid(lobby_tabs):
+		lobby_tabs.current_tab = 1
 
 func _show_character_lobby() -> void:
 	if not is_instance_valid(lobby_root):
@@ -1595,43 +1178,31 @@ func _show_character_lobby() -> void:
 	world_select.hide()
 	action_button.hide()
 	details_toggle_button.hide()
-	details_container.hide()
-	lobby_details_host.hide()
-	var character_name := str(current_character.get("name", character_input.text.strip_edges()))
-	lobby_name_label.text = character_name if not character_name.is_empty() else "无名灵身"
-	var race_id := str(current_character.get("race_id", ""))
+	details_container.show()
+	HHLobbyCharacterSelectPresenter.render_summary({
+		"name": lobby_name_label,
+		"race": lobby_race_label,
+		"realm": lobby_realm_label,
+		"world": lobby_world_label,
+		"level": lobby_level_label,
+		"progress": lobby_progress_label,
+		"points": lobby_points_label
+	}, current_character, cultivation_races, worlds, character_input.text.strip_edges())
 	_build_lobby_preview_model()
-	var race_name := race_id if not race_id.is_empty() else "未知种族"
-	for race in cultivation_races:
-		if race is Dictionary and str(race.get("race_id", "")) == race_id:
-			race_name = str(race.get("race_name", race_id))
-			break
-	lobby_race_label.text = "种族：" + race_name
-	var progression: Dictionary = current_character.get("progression", {})
-	var realm_text := str(progression.get("system_name", "")) + " · " + str(progression.get("realm_name", "待载入")) + str(progression.get("realm_stage_name", ""))
-	lobby_realm_label.text = "修炼境界：" + realm_text
-	var world_id := str(current_character.get("world_id", current_character.get("birth_world_id", "qingyun_human")))
-	var world_name := world_id
-	for world in worlds:
-		if world is Dictionary and str(world.get("id", "")) == world_id:
-			world_name = str(world.get("name", world_id))
-			break
-	lobby_world_label.text = "当前世界：" + world_name
-	var level := int(current_character.get("level", 1))
-	lobby_level_label.text = "角色等级  Lv." + str(level)
 	var progression_data: Dictionary = current_character.get("progression", {})
-	lobby_progress_label.text = "经验：" + _lobby_number_text(progression_data.get("experience", 0)) + "  ·  修为：" + _lobby_number_text(progression_data.get("cultivation", 0)) + "  ·  " + str(progression_data.get("power_tier_name", "未定阶"))
 	_render_lobby_cultivation_progress(progression_data)
 	lobby_points_label.text = "可分配属性点：" + str(int(progression_data.get("unspent_attribute_points", 0)))
 	_render_lobby_character_stats(current_character.get("attributes", {}))
-	lobby_status_label.text = "角色资料已载入。准备好后，进入此世洪荒。"
+	lobby_status_label.text = "登录成功，角色资料已载入。准备好后点击「进入游戏」。"
 	lobby_equipment = []
 	lobby_inventory = []
 	lobby_preview_equipment_item.clear()
-	lobby_equipment_panel.hide()
 	lobby_equipment_status_label.text = "装备外观：正在读取当前穿戴……"
 	lobby_enter_button.disabled = false
+	if is_instance_valid(login_screen):
+		login_screen.hide()
 	lobby_root.show()
+	lobby_account_label.text = "账号：" + username_input.text.strip_edges()
 	_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/equipment", {}, true, "lobby_equipment")
 	_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/inventory", {}, true, "lobby_inventory")
 
@@ -1743,39 +1314,6 @@ func _request_soul_fate() -> void:
 	soul_fate_status.text = "正在读取功德、业力与因果记录……"
 	_enqueue(HTTPClient.METHOD_GET, "/api/v1/souls/current/fate", {}, true, "soul_fate")
 
-func _render_soul_fate(data: Dictionary) -> void:
-	for child in soul_fate_box.get_children():
-		child.queue_free()
-	soul_fate_status.text = "累计功德：" + str(data.get("merit", 0)) + "    累计业力：" + str(data.get("karma", 0))
-	var events: Variant = data.get("recent_events", [])
-	if not (events is Array) or events.is_empty():
-		var empty := Label.new()
-		empty.text = "尚无已记录的因果事件。"
-		soul_fate_box.add_child(empty)
-		return
-	for event_variant in events:
-		if not (event_variant is Dictionary):
-			continue
-		var event: Dictionary = event_variant
-		var row := Label.new()
-		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var merit_delta := int(event.get("merit_delta", 0))
-		var karma_delta := int(event.get("karma_delta", 0))
-		var change_text := ""
-		if merit_delta > 0:
-			change_text += "功德 +" + str(merit_delta)
-		elif merit_delta < 0:
-			change_text += "功德 " + str(merit_delta)
-		if karma_delta > 0:
-			if not change_text.is_empty():
-				change_text += " · "
-			change_text += "业力 +" + str(karma_delta)
-		elif karma_delta < 0:
-			if not change_text.is_empty():
-				change_text += " · "
-			change_text += "业力 " + str(karma_delta)
-		row.text = str(event.get("created_at", "")) + "  " + str(event.get("source", "未知因果")) + "  " + change_text
-		soul_fate_box.add_child(row)
 
 func _request_soul_memories() -> void:
 	if access_token.is_empty():
@@ -1784,42 +1322,6 @@ func _request_soul_memories() -> void:
 	soul_memory_status.text = "正在感知灵魂深处的记忆……"
 	_enqueue(HTTPClient.METHOD_GET, "/api/v1/souls/current/memories", {}, true, "soul_memories")
 
-func _render_soul_memories(items: Array) -> void:
-	for child in soul_memory_box.get_children():
-		child.queue_free()
-	if items.is_empty():
-		soul_memory_status.text = "尚无可供回忆的前世片段。每次主动轮回后，灵魂都会留下记忆印记。"
-		return
-	var unlocked_count := 0
-	for item_variant in items:
-		if item_variant is Dictionary and bool(item_variant.get("unlocked", false)):
-			unlocked_count += 1
-	soul_memory_status.text = "记忆印记 " + str(items.size()) + " 条 · 已显现 " + str(unlocked_count) + " 条。灵魂境界越高，可稳定回忆的前世越多。"
-	for item_variant in items:
-		if not (item_variant is Dictionary):
-			continue
-		var item: Dictionary = item_variant
-		var card := PanelContainer.new()
-		var layout := VBoxContainer.new()
-		layout.add_theme_constant_override("separation", 4)
-		card.add_child(layout)
-		var heading := Label.new()
-		heading.text = str(item.get("title", "无名记忆"))
-		heading.add_theme_font_size_override("font_size", 16)
-		layout.add_child(heading)
-		var body := Label.new()
-		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		if bool(item.get("unlocked", false)):
-			body.text = str(item.get("summary", "记忆片段已显现。"))
-			var details: Variant = item.get("details", {})
-			if details is Dictionary:
-				body.text += "\n种族：" + str(details.get("race_name", "未知")) + "    世界：" + str(details.get("world_name", "未知"))
-				body.text += "\n境界：" + str(details.get("realm_name", "未知")) + " · " + str(details.get("realm_stage", 1)) + "阶    等级：" + str(details.get("level", 1))
-				body.text += "\n修为：" + str(details.get("cultivation_value", 0)) + "    肉身经验：" + str(details.get("cultivation_experience", 0))
-		else:
-			body.text = "记忆尚未解封。需要灵魂达到 " + str(item.get("required_realm_name", "更高境界")) + "（境界序号 " + str(item.get("min_realm_order", 5)) + "）后，才能稳定读取。"
-		layout.add_child(body)
-		soul_memory_box.add_child(card)
 
 func _request_life_history() -> void:
 	if access_token.is_empty():
@@ -1828,71 +1330,80 @@ func _request_life_history() -> void:
 	life_history_status.text = "正在读取灵魂历世记录……"
 	_enqueue(HTTPClient.METHOD_GET, "/api/v1/souls/current/lives", {}, true, "life_history")
 
-func _render_life_history(items: Array) -> void:
-	for child in life_history_box.get_children():
-		child.queue_free()
-	if items.is_empty():
-		life_history_status.text = "当前灵魂尚无肉身记录。"
-		return
-	life_history_status.text = "共 " + str(items.size()) + " 世。历世肉身分别保存，灵魂身份持续延续。"
-	for item_variant in items:
-		if not (item_variant is Dictionary):
-			continue
-		var item: Dictionary = item_variant
-		var card := PanelContainer.new()
-		var layout := VBoxContainer.new()
-		layout.add_theme_constant_override("separation", 4)
-		card.add_child(layout)
-		var heading := Label.new()
-		var life_number := int(item.get("life_index", 0))
-		heading.text = "第 " + str(life_number) + " 世 · " + str(item.get("name", "无名"))
-		if bool(item.get("is_current", false)):
-			heading.text += "  【当前肉身】"
-		heading.add_theme_font_size_override("font_size", 16)
-		layout.add_child(heading)
-		var details := Label.new()
-		details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		details.text = "种族：" + str(item.get("race_name", "未知")) + "    世界：" + str(item.get("world_name", item.get("world_id", "未知"))) + "\n境界：" + str(item.get("realm_name", "尚未记录")) + " · " + str(item.get("realm_stage", 1)) + "阶    等级：" + str(item.get("level", 1)) + "\n状态：" + str(item.get("status", "未知")) + "    初生：" + str(item.get("created_at", "未知")) + "\n命格：" + str(item.get("fate_aspect", "因果未定")) + "    功德：" + str(item.get("fate_merit", 0)) + "    业力：" + str(item.get("fate_karma", 0)) + "\n命格特性：" + str(item.get("fate_trait_name", "因果未定")) + "——" + str(item.get("fate_trait_description", ""))
-		layout.add_child(details)
-		if not str(item.get("reincarnated_at", "")).is_empty():
-			var transition := Label.new()
-			transition.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			transition.text = "转入此世的轮回时间：" + str(item.get("reincarnated_at", "")) + "\n前世出生世界：" + str(item.get("previous_world_id", "未知")) + " → 今世出生世界：" + str(item.get("next_world_id", "未知")) + "\n出生路线：" + str(item.get("birth_route_name", "未记录"))
-			layout.add_child(transition)
-		life_history_box.add_child(card)
 
 func _render_reincarnation_routes() -> void:
-	_on_reincarnation_race_selected(reincarnation_race_select.selected)
+	_update_reincarnation_route_description(0)
 
-func _on_reincarnation_race_selected(_index: int) -> void:
-	if reincarnation_route_select == null:
+func _on_reincarnation_race_selected(index: int) -> void:
+	if index < 0 or index >= reincarnation_race_select.item_count:
 		return
-	reincarnation_route_select.clear()
-	if reincarnation_race_select.item_count == 0:
-		return
-	var race_id := str(reincarnation_race_select.get_item_metadata(reincarnation_race_select.selected))
-	for route_variant in reincarnation_routes:
-		if not (route_variant is Dictionary):
-			continue
-		var route: Dictionary = route_variant
-		var route_race := str(route.get("race_id", ""))
-		if not route_race.is_empty() and route_race != race_id:
-			continue
-		var display_name := str(route.get("name", route.get("id", "未知路线")))
-		display_name += " · " + str(route.get("world_name", route.get("world_id", "未知世界")))
-		reincarnation_route_select.add_item(display_name)
-		reincarnation_route_select.set_item_metadata(reincarnation_route_select.item_count - 1, str(route.get("id", "")))
-	if reincarnation_route_select.item_count > 0:
-		reincarnation_route_select.select(0)
-	_update_reincarnation_route_description(reincarnation_route_select.selected)
+	var race_id := str(reincarnation_race_select.get_item_metadata(index))
+	reincarnation_routes.clear()
+	reincarnation_submit_button.disabled = true
+	reincarnation_route_description.text = "中心服正在根据当前种族、境界和已开放世界匹配出生地点……"
+	_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/reincarnation-routes?race_id=" + race_id, {}, true, "reincarnation_routes")
 	if access_token.is_empty():
 		reincarnation_inheritance_label.text = "登录后可读取灵魂来世资质。"
 	else:
-		var preview_race_id := str(reincarnation_race_select.get_item_metadata(reincarnation_race_select.selected))
-		reincarnation_inheritance_label.text = "正在计算 " + preview_race_id + " 种族的来世继承……"
-		_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/reincarnation-preview?race_id=" + preview_race_id, {}, true, "reincarnation_preview")
-	if reincarnation_eligible:
-		reincarnation_submit_button.disabled = reincarnation_route_select.item_count == 0
+		reincarnation_inheritance_label.text = "正在计算 " + race_id + " 种族的来世继承……"
+		_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/reincarnation-preview?race_id=" + race_id, {}, true, "reincarnation_preview")
+
+func _render_reincarnation_race_options(options: Array) -> void:
+	reincarnation_race_options = options
+	reincarnation_race_select.clear()
+	var default_index := -1
+	var current_race_index := -1
+	var locked_lines := PackedStringArray()
+	for option_value in options:
+		if not (option_value is Dictionary):
+			continue
+		var option: Dictionary = option_value
+		var available := bool(option.get("available", false))
+		var race_name := str(option.get("race_name", option.get("race_id", "未知种族")))
+		var access_tier := str(option.get("access_tier", "ordinary"))
+		var display_name := race_name
+		if access_tier == "advanced":
+			display_name = "高级 · " + display_name
+		if not available:
+			display_name += "（未解锁）"
+		reincarnation_race_select.add_item(display_name)
+		var item_index := reincarnation_race_select.item_count - 1
+		reincarnation_race_select.set_item_metadata(item_index, str(option.get("race_id", "")))
+		reincarnation_race_select.set_item_disabled(item_index, not available)
+		if bool(option.get("is_current", false)) and available:
+			current_race_index = item_index
+		if available and default_index < 0:
+			default_index = item_index
+		if not available:
+			var requirements := PackedStringArray()
+			var current_realm := int(option.get("current_soul_realm_order", 0))
+			var min_realm := int(option.get("min_soul_realm_order", 0))
+			var current_merit := int(option.get("current_merit", 0))
+			var min_merit := int(option.get("min_merit", 0))
+			var absorbed := int(option.get("current_absorbed_count", 0))
+			var min_absorbed := int(option.get("min_absorbed_count", 0))
+			if current_realm < min_realm:
+				requirements.append("魂境 " + str(current_realm) + "/" + str(min_realm))
+			if current_merit < min_merit:
+				requirements.append("功德 " + str(current_merit) + "/" + str(min_merit))
+			if absorbed < min_absorbed:
+				requirements.append("魂质吞噬 " + str(absorbed) + "/" + str(min_absorbed))
+			if not bool(option.get("trial_completed", false)):
+				requirements.append("完成特殊机缘试炼")
+			if bool(option.get("choice_required", false)):
+				requirements.append("获得自主择族机缘")
+			locked_lines.append(race_name + "：" + "、".join(requirements))
+	if locked_lines.is_empty():
+		reincarnation_race_unlock_label.text = "首次投胎可选择符合条件的种族；此后默认沿用前世种族。只有获得自主择族机缘，才能在下一次转生时改变种族。"
+	else:
+		reincarnation_race_unlock_label.text = "种族选择限制与解锁条件：\n" + "\n".join(locked_lines)
+	if current_race_index >= 0:
+		default_index = current_race_index
+	if default_index >= 0:
+		reincarnation_race_select.select(default_index)
+		_on_reincarnation_race_selected(default_index)
+	else:
+		reincarnation_route_description.text = "当前没有已解锁且配置了出生地点的种族。请继续完成冥界历练。"
 
 func _render_reincarnation_inheritance(inheritance: Dictionary) -> void:
 	var growth_name := str(inheritance.get("source_growth_name", "初生魂团"))
@@ -1926,44 +1437,46 @@ func _render_reincarnation_inheritance(inheritance: Dictionary) -> void:
 func _update_reincarnation_route_description(_index: int) -> void:
 	if reincarnation_route_description == null:
 		return
-	if reincarnation_route_select.item_count == 0:
-		reincarnation_route_description.text = "当前种族暂无可用出生路线。"
+	if reincarnation_routes.is_empty():
+		reincarnation_route_description.text = "当前种族暂无已开放的出生地点。出生世界由中心服按世界开放等级自动匹配。"
+		reincarnation_submit_button.disabled = true
 		return
-	var selected_id := str(reincarnation_route_select.get_item_metadata(reincarnation_route_select.selected))
+	var route_value: Variant = reincarnation_routes[0]
+	if not (route_value is Dictionary):
+		reincarnation_route_description.text = "出生地点数据格式异常，请重新查询。"
+		reincarnation_submit_button.disabled = true
+		return
+	var route: Dictionary = route_value
 	var selected_race_id := str(reincarnation_race_select.get_item_metadata(reincarnation_race_select.selected)) if reincarnation_race_select.item_count > 0 else ""
-	for route_variant in reincarnation_routes:
-		if route_variant is Dictionary and str(route_variant.get("id", "")) == selected_id:
-			var route: Dictionary = route_variant
-			var danger := int(route.get("danger_level", 1))
-			var danger_text := "低" if danger <= 2 else ("中" if danger <= 4 else ("高" if danger <= 7 else "极高"))
-			var tags_value: Variant = route.get("resource_tags", [])
-			var tags: Array = tags_value if tags_value is Array else []
-			var points_value: Variant = route.get("exploration_points", [])
-			var points: Array = points_value if points_value is Array else []
-			var affinity_value: Variant = route.get("race_affinity", {})
-			var affinity: Dictionary = affinity_value if affinity_value is Dictionary else {}
-			var race_note := "暂无该种族适应性资料。"
-			if affinity.has(selected_race_id) and affinity[selected_race_id] is Dictionary:
-				var race_data: Dictionary = affinity[selected_race_id]
-				race_note = str(race_data.get("rating", "未知")) + " · " + str(race_data.get("description", ""))
-			var point_lines := PackedStringArray()
-			for point_value in points:
-				if point_value is Dictionary:
-					point_lines.append("· " + str(point_value.get("name", "未命名探索点")) + "：" + str(point_value.get("description", "")))
-			var description_lines := PackedStringArray()
-			description_lines.append(str(route.get("description", "")))
-			description_lines.append("区域：" + str(route.get("region_name", "未知区域")) + " · 危险等级：" + danger_text + "（" + str(danger) + "/10）")
-			description_lines.append("区域概况：" + str(route.get("region_description", "")))
-			description_lines.append("资源：" + (", ".join(PackedStringArray(tags)) if not tags.is_empty() else "暂无资料"))
-			description_lines.append("种族适应性：" + race_note)
-			description_lines.append("探索点：")
-			for point_line in point_lines:
-				description_lines.append(point_line)
-			if point_lines.is_empty():
-				description_lines.append("暂无探索点资料")
-			description_lines.append("出生坐标由中心服分配，客户端不能修改。")
-			reincarnation_route_description.text = "\n".join(description_lines)
-			return
+	var danger := int(route.get("danger_level", 1))
+	var danger_text := "低" if danger <= 2 else ("中" if danger <= 4 else ("高" if danger <= 7 else "极高"))
+	var tags_value: Variant = route.get("resource_tags", [])
+	var tags: Array = tags_value if tags_value is Array else []
+	var points_value: Variant = route.get("exploration_points", [])
+	var points: Array = points_value if points_value is Array else []
+	var affinity_value: Variant = route.get("race_affinity", {})
+	var affinity: Dictionary = affinity_value if affinity_value is Dictionary else {}
+	var race_note := "暂无该种族适应性资料。"
+	if affinity.has(selected_race_id) and affinity[selected_race_id] is Dictionary:
+		var race_data: Dictionary = affinity[selected_race_id]
+		race_note = str(race_data.get("rating", "未知")) + " · " + str(race_data.get("description", ""))
+	var description_lines := PackedStringArray()
+	description_lines.append("系统匹配世界：" + str(route.get("world_name", route.get("world_id", "未知世界"))))
+	description_lines.append("出生区域：" + str(route.get("region_name", "未知区域")) + " · 危险等级：" + danger_text + "（" + str(danger) + "/10）")
+	description_lines.append(str(route.get("description", "")))
+	description_lines.append("区域概况：" + str(route.get("region_description", "")))
+	description_lines.append("资源：" + (", ".join(PackedStringArray(tags)) if not tags.is_empty() else "暂无资料"))
+	description_lines.append("种族适应性：" + race_note)
+	description_lines.append("探索点：")
+	for point_value in points:
+		if point_value is Dictionary:
+			description_lines.append("· " + str(point_value.get("name", "未命名探索点")) + "：" + str(point_value.get("description", "")))
+	if points.is_empty():
+		description_lines.append("暂无探索点资料")
+	description_lines.append("以上为当前资格下的自动分配预览；最终世界与坐标由中心服在转生事务中再次校验。")
+	reincarnation_route_description.text = "\n".join(description_lines)
+	if reincarnation_eligible:
+		reincarnation_submit_button.disabled = false
 
 func _check_reincarnation_eligibility() -> void:
 	if access_token.is_empty() or current_character.is_empty():
@@ -1983,15 +1496,14 @@ func _submit_reincarnation() -> void:
 	if reincarnation_race_select.item_count == 0:
 		reincarnation_status_label.text = "种族目录为空，暂时无法创建新肉身。"
 		return
-	if reincarnation_route_select.item_count == 0:
-		reincarnation_status_label.text = "当前种族没有可用的出生路线，请检查世界配置。"
+	if reincarnation_routes.is_empty():
+		reincarnation_status_label.text = "当前种族没有已开放的出生地点，暂时无法转生。"
 		return
 	var race_id := str(reincarnation_race_select.get_item_metadata(reincarnation_race_select.selected))
-	var route_id := str(reincarnation_route_select.get_item_metadata(reincarnation_route_select.selected))
 	reincarnation_submit_button.disabled = true
 	reincarnation_check_button.disabled = true
 	reincarnation_status_label.text = "正在由中心服事务创建新肉身……"
-	_enqueue(HTTPClient.METHOD_POST, "/api/v1/characters/current/reincarnate", {"name": name, "race_id": race_id, "route_id": route_id}, true, "reincarnate")
+	_enqueue(HTTPClient.METHOD_POST, "/api/v1/characters/current/reincarnate", {"name": name, "race_id": race_id}, true, "reincarnate")
 
 func _load_client_config() -> void:
 	var config := ConfigFile.new()
@@ -2068,7 +1580,22 @@ func _process_queue() -> void:
 	var error := http.request(api_base + item.path, headers, item.method, body_text)
 	if error != OK:
 		request_busy = false
-		_set_status("无法发起请求，错误码：" + str(error))
+		var failed_context := str(item.context)
+		if failed_context == "enter":
+			_fail_world_entry("进入游戏失败：无法发起世界入口请求，错误码：" + str(error))
+		elif failed_context == "login":
+			_hide_auth_loading()
+			login_button.disabled = false
+			login_button.text = "登录"
+			_set_status("登录失败：无法创建网络请求，错误码：" + str(error))
+		elif failed_context == "register":
+			_hide_auth_loading()
+			register_submit_button.disabled = false
+			register_status_label.text = "注册失败：无法创建网络请求，错误码：" + str(error)
+		elif failed_context == "logout":
+			_clear_local_authentication()
+		else:
+			_set_status("无法发起请求，错误码：" + str(error))
 		_process_queue()
 		return
 	http.set_meta("request_context", item.context)
@@ -2085,9 +1612,20 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 	var data: Dictionary = parsed if parsed is Dictionary else {}
 
 	if result != HTTPRequest.RESULT_SUCCESS:
+		_hide_auth_loading()
 		login_button.disabled = false
 		login_button.text = "登录"
-		_set_status("网络请求失败，请检查中心服地址和服务状态。")
+		if context == "register":
+			register_submit_button.disabled = false
+			register_status_label.text = "注册请求失败：无法连接中心服，请检查地址和网络。"
+		elif context == "login":
+			_set_status("登录失败：无法连接中心服，请检查服务器地址和网络。")
+		elif context == "enter":
+			_fail_world_entry("进入游戏失败：无法连接中心服，请检查网络后重试。")
+		elif context == "logout":
+			_clear_local_authentication()
+		else:
+			_set_status("网络请求失败，请检查中心服地址和服务状态。")
 		_process_queue()
 		return
 
@@ -2101,25 +1639,36 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 
 	if response_code == 404 and context == "character_check":
 		current_character = {}
-		character_title_label.text = "创建第一世角色"
+		_show_character_setup()
+		character_title_label.text = "幽冥初生 · 建立魂体"
 		character_input.editable = true
-		race_label_control.show()
-		race_select.show()
-		cultivation_preview.show()
-		world_label_control.show()
-		world_select.show()
+		race_label_control.hide()
+		race_select.hide()
+		cultivation_preview.hide()
+		world_label_control.hide()
+		world_select.hide()
 		action_button.disabled = false
-		action_button.text = "创建角色并进入世界"
-		_set_status("灵魂档案已建立。设置角色名、种族与出生世界后，即可踏入洪荒。")
+		action_button.text = "诞生于幽冥魂池"
+		_set_status("灵魂档案已建立。此时尚无种族与肉身；达到冥界转生条件后，可进入转生殿选择种族，由中心服自动匹配出生世界。六道轮回是独立试炼副本，不是基础转生流程。")
 		_process_queue()
 		return
 
 	if response_code < 200 or response_code >= 300:
 		if context == "login" or context == "register":
+			_hide_auth_loading()
 			login_button.disabled = false
 			login_button.text = "登录"
-		if context == "register" and response_code == 400:
-			_set_status("注册失败：账号必须为 3–32 位英文字母、数字或下划线；密码必须为 12–72 个字符。邮箱可以填写有效邮箱。")
+		if context == "register":
+			register_submit_button.disabled = false
+			register_status_label.text = "注册失败（HTTP " + str(response_code) + "）：" + body_text.strip_edges()
+			if register_status_label.text.ends_with("："):
+				register_status_label.text += "服务器未提供具体原因。"
+		elif context == "login":
+			_set_status("登录失败（HTTP " + str(response_code) + "）：" + body_text.strip_edges())
+		elif context == "logout":
+			_clear_local_authentication()
+		elif context == "enter":
+			_fail_world_entry("进入游戏失败（HTTP " + str(response_code) + "）：" + body_text.strip_edges())
 		elif context == "soul_check" and response_code == 401:
 			access_token = ""
 			HHSession.access_token = ""
@@ -2140,9 +1689,12 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 			var action_error := "角色仍在世界中，请先退出世界后再更换装备。" if response_code == 409 else "装备操作失败（HTTP " + str(response_code) + "）：" + body_text
 			lobby_equipment_status_label.text = action_error
 			_render_lobby_equipment_manager()
+		elif context == "reincarnation_races":
+			reincarnation_status_label.text = "种族资格读取失败（HTTP " + str(response_code) + "）：" + body_text
+			reincarnation_submit_button.disabled = true
 		elif context == "reincarnation_routes":
-			reincarnation_route_select.clear()
-			reincarnation_status_label.text = "出生路线读取失败（HTTP " + str(response_code) + "）：" + body_text
+			reincarnation_routes.clear()
+			reincarnation_route_description.text = "出生地点读取失败（HTTP " + str(response_code) + "）：" + body_text
 			reincarnation_submit_button.disabled = true
 		elif context == "reincarnation_preview":
 			reincarnation_inheritance_label.text = "来世资质预览失败（HTTP " + str(response_code) + "）：" + body_text
@@ -2176,24 +1728,37 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 			lobby_equipment_status_label.text = "装备已更新，正在刷新背包与外观……"
 			_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/equipment", {}, true, "lobby_equipment")
 			_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/inventory", {}, true, "lobby_inventory")
-		"login", "register":
+		"register":
+			_hide_auth_loading()
+			register_submit_button.disabled = false
+			register_overlay.hide()
+			username_input.text = register_username_input.text.strip_edges()
+			password_input.text = ""
+			register_password_input.text = ""
+			register_confirm_password_input.text = ""
+			register_status_label.text = "注册成功。请使用新账号登录。"
+			_set_status("注册成功，请登录。")
+		"login":
+			_hide_auth_loading()
 			access_token = str(data.get("access_token", ""))
 			if access_token.is_empty():
-				_set_status("认证响应缺少 access_token。")
+				_set_status("登录失败：认证响应缺少 access_token。")
 			else:
 				login_button.disabled = false
 				login_button.text = "登录"
 				_save_client_config()
 				_show_authenticated_workspace()
-				right_info_label.text = "身份验证成功。正在读取灵魂档案与世界目录……"
-				_set_status("账号认证成功，正在读取灵魂档案……")
+				right_info_label.text = "登录成功。正在读取灵魂档案与世界目录……"
+				_set_status("登录成功，正在读取灵魂档案……")
 				_enqueue(HTTPClient.METHOD_GET, "/api/v1/souls/current", {}, true, "soul_check")
+		"logout":
+			_clear_local_authentication()
 		"soul_check":
-			_set_status("灵魂档案已存在，正在读取世界列表……")
-			_enqueue(HTTPClient.METHOD_GET, "/api/v1/worlds", {}, false, "worlds")
+			_set_status("灵魂档案已存在，正在检查当前魂体……")
+			_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current", {}, true, "character_check")
 		"soul_create":
-			_set_status("灵魂档案创建成功，正在读取世界列表……")
-			_enqueue(HTTPClient.METHOD_GET, "/api/v1/worlds", {}, false, "worlds")
+			_set_status("灵魂档案创建成功，正在建立初生魂体……")
+			_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current", {}, true, "character_check")
 		"worlds":
 			worlds = data.get("items", [])
 			_populate_worlds()
@@ -2208,7 +1773,7 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 			race_select.disabled = true
 			character_input.text = str(data.get("name", ""))
 			action_button.disabled = false
-			action_button.text = "进入世界"
+			action_button.text = "进入游戏"
 			_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/status", {}, true, "character_status")
 		"character_status":
 			var status_character: Dictionary = data.get("character", {})
@@ -2233,11 +1798,13 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 			_show_reincarnation_controls()
 			_show_character_lobby()
 		"life_history":
-			_render_life_history(data.get("items", []))
+			HHSoulArchivePresenter.render_life_history(life_history_box, life_history_status, data.get("items", []))
 		"soul_memories":
-			_render_soul_memories(data.get("items", []))
+			HHSoulArchivePresenter.render_memories(soul_memory_box, soul_memory_status, data.get("items", []))
 		"soul_fate":
-			_render_soul_fate(data)
+			HHSoulArchivePresenter.render_fate(soul_fate_box, soul_fate_status, data)
+		"reincarnation_races":
+			_render_reincarnation_race_options(data.get("races", []))
 		"reincarnation_routes":
 			reincarnation_routes = data.get("routes", [])
 			_render_reincarnation_routes()
@@ -2253,21 +1820,23 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 			var required_name := str(data.get("required_realm_name", "聚灵境"))
 			var trial_done := bool(data.get("trial_completed", false))
 			if reincarnation_eligible:
-				reincarnation_status_label.text = "投胎资格已满足。灵魂境界：" + realm_name + "；引魂试炼：已完成。选择新肉身名称与种族后确认即可。"
-				reincarnation_submit_button.disabled = reincarnation_route_select.item_count == 0
+				reincarnation_status_label.text = "转生资格已满足。灵魂境界：" + realm_name + "；引魂试炼：已完成。选择新肉身名称与种族后确认即可。"
+				reincarnation_submit_button.disabled = reincarnation_routes.is_empty()
 			else:
-				reincarnation_status_label.text = "暂不具备投胎资格。当前境界：" + realm_name + "；要求：" + required_name + "；引魂试炼：" + ("已完成" if trial_done else "未完成") + "。\n待完成：" + ", ".join(PackedStringArray(reasons))
+				reincarnation_status_label.text = "暂不具备转生资格。当前境界：" + realm_name + "；要求：" + required_name + "；引魂试炼：" + ("已完成" if trial_done else "未完成") + "。\n待完成：" + ", ".join(PackedStringArray(reasons))
 				reincarnation_submit_button.disabled = true
 		"reincarnate":
+			_show_lobby_loading("转生完成，正在申请新世界入口……")
 			current_character = data
 			reincarnation_eligible = false
-			reincarnation_status_label.text = "新肉身创建成功，前世肉身已归档。出生路线：" + str(data.get("birth_route_name", "未记录")) + "。此世因果命格：" + str(data.get("fate_aspect", "因果未定")) + "；特性：" + str(data.get("fate_trait_name", "因果未定")) + "（" + str(data.get("fate_trait_description", "")) + "）（功德 " + str(data.get("fate_merit", 0)) + "，业力 " + str(data.get("fate_karma", 0)) + "）。正在申请新出生世界入口……"
+			reincarnation_status_label.text = "新肉身创建成功，前世肉身已归档。系统分配世界：" + str(data.get("birth_world_name", data.get("world_id", "未知世界"))) + "；出生区域：" + str(data.get("birth_region_name", "未记录")) + "（" + str(data.get("birth_route_name", "未记录")) + "）。此世因果命格：" + str(data.get("fate_aspect", "因果未定")) + "；特性：" + str(data.get("fate_trait_name", "因果未定")) + "（" + str(data.get("fate_trait_description", "")) + "）（功德 " + str(data.get("fate_merit", 0)) + "，业力 " + str(data.get("fate_karma", 0)) + "）。正在申请新出生世界入口……"
 			_enqueue(HTTPClient.METHOD_POST, "/api/v1/worlds/enter", {}, true, "enter")
 		"character_create":
 			current_character = data
 			_set_status("角色创建成功，正在载入角色大厅……")
 			_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/status", {}, true, "character_status")
 		"enter":
+			_set_lobby_loading("入口票据已签发，正在连接世界服务器……")
 			entry_data = data
 			_start_world_connection(
 				str(data.get("host", "")),
@@ -2278,11 +1847,9 @@ func _on_http_completed(result: int, response_code: int, _headers: PackedStringA
 
 func _on_login_pressed() -> void:
 	api_base = api_input.text.strip_edges().trim_suffix("/")
-	if not api_base.begins_with("http://") and not api_base.begins_with("https://"):
-		_set_status("中心服地址必须以 http:// 或 https:// 开头。")
-		return
-	if username_input.text.strip_edges().is_empty() or password_input.text.is_empty():
-		_set_status("请输入账号和密码。")
+	var validation_error := HHAuthFormValidator.validate_login(api_base, username_input.text, password_input.text)
+	if not validation_error.is_empty():
+		_set_status(validation_error)
 		return
 	if request_busy:
 		return
@@ -2291,6 +1858,7 @@ func _on_login_pressed() -> void:
 	worlds.clear()
 	login_button.disabled = true
 	login_button.text = "正在登录…"
+	_show_auth_loading("正在验证账号与密码……")
 	_set_status("正在登录中心服……")
 	_enqueue(HTTPClient.METHOD_POST, "/api/v1/auth/login", {
 		"username": username_input.text.strip_edges(),
@@ -2298,38 +1866,38 @@ func _on_login_pressed() -> void:
 	}, false, "login")
 
 func _show_reincarnation_controls() -> void:
-	for control in [reincarnation_status_label, reincarnation_name_input, reincarnation_race_select, reincarnation_route_label, reincarnation_route_select, reincarnation_route_description, reincarnation_inheritance_label, reincarnation_check_button, reincarnation_submit_button, life_history_title, life_history_status, life_history_box, life_history_refresh_button, soul_memory_title, soul_memory_status, soul_memory_box, soul_memory_refresh_button, soul_fate_title, soul_fate_status, soul_fate_box, soul_fate_refresh_button]:
+	for control in [reincarnation_status_label, reincarnation_name_input, reincarnation_race_select, reincarnation_race_unlock_label, reincarnation_route_label, reincarnation_route_select, reincarnation_route_description, reincarnation_inheritance_label, reincarnation_check_button, reincarnation_submit_button, life_history_title, life_history_status, life_history_box, life_history_refresh_button, soul_memory_title, soul_memory_status, soul_memory_box, soul_memory_refresh_button, soul_fate_title, soul_fate_status, soul_fate_box, soul_fate_refresh_button]:
 		control.show()
+	reincarnation_route_select.hide()
 	details_toggle_button.show()
 	reincarnation_name_input.text = ""
 	reincarnation_eligible = false
 	reincarnation_submit_button.disabled = true
 	reincarnation_check_button.disabled = false
 	reincarnation_race_select.clear()
-	for race in cultivation_races:
-		if race is Dictionary:
-			reincarnation_race_select.add_item(str(race.get("race_name", race.get("race_id", "未知种族"))))
-			reincarnation_race_select.set_item_metadata(reincarnation_race_select.item_count - 1, str(race.get("race_id", "")))
-	for index in range(reincarnation_race_select.item_count):
-		if str(reincarnation_race_select.get_item_metadata(index)) == "human":
-			reincarnation_race_select.select(index)
-			break
-	_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/reincarnation-routes", {}, true, "reincarnation_routes")
+	reincarnation_race_unlock_label.text = "正在读取普通种族与高级种族的解锁条件……"
+	reincarnation_routes.clear()
+	reincarnation_route_description.text = "等待中心服自动匹配出生世界。"
+	_enqueue(HTTPClient.METHOD_GET, "/api/v1/characters/current/reincarnation-races", {}, true, "reincarnation_races")
 	_request_life_history()
 	_request_soul_memories()
 	_request_soul_fate()
 
 func _show_character_setup() -> void:
+	if is_instance_valid(login_screen):
+		login_screen.show()
 	if is_instance_valid(lobby_root):
 		lobby_root.hide()
-	right_info_label.text = "灵魂档案已载入。请在左侧完成角色名、种族修炼体系与出生世界的选择。"
+	right_info_label.text = "你将先以无族籍的初生魂体降临幽冥。世界时代与投胎时间由中心服统一管理，玩家不能自行选择。"
+	character_title_label.text = "幽冥初生 · 建立魂体"
 	character_title_label.show()
 	character_input.show()
-	race_label_control.show()
-	race_select.show()
-	cultivation_preview.show()
-	world_label_control.show()
-	world_select.show()
+	race_label_control.hide()
+	race_select.hide()
+	cultivation_preview.hide()
+	world_label_control.hide()
+	world_select.hide()
+	action_button.text = "诞生于幽冥魂池"
 	action_button.show()
 
 func _populate_worlds() -> void:
@@ -2386,29 +1954,24 @@ func _on_create_character_pressed() -> void:
 		_set_status("请先登录。")
 		return
 	if not current_character.is_empty():
+		_show_lobby_loading("正在向中心服申请世界入口……")
+		lobby_enter_button.disabled = true
 		_enqueue(HTTPClient.METHOD_POST, "/api/v1/worlds/enter", {}, true, "enter")
 		return
 	var name := character_input.text.strip_edges()
-	if name.length() < 2 or name.length() > 24:
-		_set_status("角色名长度必须为 2–24 个字符。")
+	var name_error := HHAuthFormValidator.validate_character_name(name)
+	if not name_error.is_empty():
+		_set_status(name_error)
 		return
-	if world_select.item_count == 0:
-		_set_status("当前没有可选世界。")
-		return
-	if race_select.item_count == 0:
-		_set_status("没有可用的种族修炼体系，请检查中心服数据库迁移。")
-		return
-	var world_id := str(world_select.get_item_metadata(world_select.selected))
-	var race_id := str(race_select.get_item_metadata(race_select.selected))
+	# The server chooses the shared world, spawn site and current world time.
+	# The client submits only a display name; race and birth era are not selectable.
 	_enqueue(HTTPClient.METHOD_POST, "/api/v1/characters/first-life", {
-		"name": name,
-		"world_id": world_id,
-		"race_id": race_id
+		"name": name
 	}, true, "character_create")
 
 func _start_world_connection(host: String, port: int, ticket: String) -> void:
 	if host.is_empty() or port < 1 or ticket.is_empty():
-		_set_status("中心服返回的世界入口信息不完整。")
+		_fail_world_entry("进入游戏失败：中心服返回的世界入口信息不完整。")
 		return
 	if world_network != null and is_instance_valid(world_network):
 		world_network.close()
@@ -2416,15 +1979,45 @@ func _start_world_connection(host: String, port: int, ticket: String) -> void:
 	world_network = HHWorldNetwork.new()
 	add_child(world_network)
 	world_network.welcomed.connect(_on_world_welcomed)
-	world_network.rejected.connect(func(reason: String): _set_status("进入世界失败：" + reason))
-	world_network.connection_error.connect(func(message: String): _set_status(message))
-	world_network.disconnected.connect(func(): _set_status("与世界服务器的连接已断开。"))
-	_set_status("票据已签发，正在连接世界服务器 " + host + ":" + str(port) + "……")
+	world_network.rejected.connect(_on_world_rejected)
+	world_network.connection_error.connect(_on_world_connection_error)
+	world_network.disconnected.connect(_on_world_disconnected)
+	if is_instance_valid(world_connection_timer):
+		world_connection_timer.start()
+	_set_lobby_loading("正在连接世界服务器 " + host + ":" + str(port) + "……")
+	_set_status("正在连接世界服务器 " + host + ":" + str(port) + "……")
 	var error := world_network.connect_with_ticket(host, port, ticket)
 	if error != OK:
-		_set_status("世界网络连接初始化失败，错误码：" + str(error))
+		_fail_world_entry("进入游戏失败：世界网络连接初始化失败，错误码：" + str(error))
 
 func _on_world_welcomed(snapshot: Dictionary) -> void:
+	# The entry ticket is issued for a specific world. The world server snapshot
+	# is authoritative; never fall back to a character's birth world here.
+	var expected_world_id := str(entry_data.get("world_id", "")).strip_edges()
+	var world_id := str(snapshot.get("world_id", "")).strip_edges()
+	var character_id := str(snapshot.get("character_id", "")).strip_edges()
+	var instance_id := str(snapshot.get("instance_id", "")).strip_edges()
+	if expected_world_id.is_empty():
+		_fail_world_entry("进入游戏失败：中心服入口票据缺少目标世界 ID，已拒绝载入。")
+		push_error("World entry response is missing world_id.")
+		return
+	if world_id.is_empty() or character_id.is_empty() or instance_id.is_empty():
+		_fail_world_entry("进入游戏失败：世界服务器欢迎数据不完整（角色、世界或实例 ID 缺失）。")
+		push_error("ServerWelcome is missing character_id, world_id or instance_id.")
+		return
+	if world_id != expected_world_id:
+		_fail_world_entry("进入游戏失败：世界入口校验失败，已阻止进入错误世界。票据目标「" + expected_world_id + "」，实际返回「" + world_id + "」。")
+		push_error("World entry mismatch: ticket world_id=" + expected_world_id + ", ServerWelcome world_id=" + world_id)
+		return
+	var target_scene := _world_scene_path(world_id)
+	if target_scene.is_empty():
+		_fail_world_entry("进入游戏失败：世界「" + world_id + "」尚未配置客户端场景。")
+		push_error("Unsupported world scene for world_id: " + world_id)
+		return
+
+	if is_instance_valid(world_connection_timer):
+		world_connection_timer.stop()
+	_set_lobby_loading("世界验证成功，正在载入场景……")
 	# Stop the Startup HTTP queue before replacing this scene. In particular,
 	# _on_http_completed() must not start a queued request after Startup leaves
 	# the tree and its HTTPRequest becomes unconfigured.
@@ -2435,42 +2028,351 @@ func _on_world_welcomed(snapshot: Dictionary) -> void:
 		http.cancel_request()
 	HHSession.api_base = api_base
 	HHSession.access_token = access_token
-	_set_status("世界服务器验证成功，正在载入当前世界……")
+	_set_status("世界服务器验证成功，正在载入「" + _world_display_name(world_id) + "」……")
 	HHSession.world_snapshot = snapshot
 	if world_network != null and is_instance_valid(world_network):
 		remove_child(world_network)
 		HHSession.add_child(world_network)
 		HHSession.world_network = world_network
-	var error := get_tree().change_scene_to_file("res://scenes/World.tscn")
-	if error != OK:
-		_set_status("游戏场景加载失败，错误码：" + str(error))
-		push_error("Failed to load Qingyun world scene: " + str(error))
+	scene_load_path = target_scene
+	scene_load_elapsed = 0.0
+	scene_load_last_progress = -1
+	_set_lobby_loading("正在后台载入世界场景资源……")
+	if is_instance_valid(lobby_loading_bar):
+		lobby_loading_bar.indeterminate = false
+		lobby_loading_bar.value = 0.0
+	var load_error := ResourceLoader.load_threaded_request(target_scene, "PackedScene", true)
+	if load_error != OK:
+		_fail_world_scene_loading("进入游戏失败：无法启动场景后台加载，错误码：" + str(load_error))
+		return
+	scene_load_active = true
+
+
+func _world_scene_path(world_id: String) -> String:
+	match world_id:
+		"qingyun_human":
+			return "res://scenes/realms/qingyun/main/World.tscn"
+		"underworld_fengdu":
+			return "res://scenes/realms/underworld/main/World.tscn"
+		_:
+			return ""
+
+func _world_display_name(world_id: String) -> String:
+	match world_id:
+		"qingyun_human":
+			return "青云人界"
+		"underworld_fengdu":
+			return "冥界·酆都"
+		_:
+			return world_id
+
 
 func _on_register_pressed() -> void:
 	api_base = api_input.text.strip_edges().trim_suffix("/")
-	if not api_base.begins_with("http://") and not api_base.begins_with("https://"):
-		_set_status("中心服地址必须以 http:// 或 https:// 开头。")
+	var username := register_username_input.text.strip_edges()
+	var password := register_password_input.text
+	if password != register_confirm_password_input.text:
+		register_status_label.text = "两次输入的密码不一致。"
 		return
-	var username := username_input.text.strip_edges()
-	var username_regex := RegEx.new()
-	username_regex.compile("^[A-Za-z0-9_]{3,32}$")
-	if username_regex.search(username) == null:
-		_set_status("账号格式不正确：请输入 3–32 位英文字母、数字或下划线。")
-		return
-	if password_input.text.length() < 12 or password_input.text.length() > 72:
-		_set_status("密码长度必须为 12–72 个字符。")
-		return
-	if not email_input.text.strip_edges().is_empty() and (not email_input.text.contains("@") or email_input.text.length() > 254):
-		_set_status("邮箱格式不正确，或留空。")
+	var validation_error := HHAuthFormValidator.validate_registration(api_base, username, email_input.text, password)
+	if not validation_error.is_empty():
+		register_status_label.text = validation_error
 		return
 	if request_busy:
 		return
-	access_token = ""
-	current_character = {}
-	worlds.clear()
+	register_submit_button.disabled = true
+	register_status_label.text = "正在创建账号，请稍候……"
+	_show_auth_loading("正在创建账号……")
 	_set_status("正在注册账号……")
 	_enqueue(HTTPClient.METHOD_POST, "/api/v1/auth/register", {
-		"username": username_input.text.strip_edges(),
+		"username": username,
 		"email": email_input.text.strip_edges(),
-		"password": password_input.text
+		"password": password
 	}, false, "register")
+
+
+func _build_register_modal() -> void:
+	register_overlay = ColorRect.new()
+	register_overlay.color = Color(0.015, 0.025, 0.04, 0.86)
+	register_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	register_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	register_overlay.hide()
+	login_screen.add_child(register_overlay)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	register_overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(430, 0)
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color("#152333")
+	panel_style.border_color = Color("#b18d58")
+	panel_style.set_border_width_all(1)
+	panel_style.set_corner_radius_all(16)
+	panel_style.content_margin_left = 24
+	panel_style.content_margin_right = 24
+	panel_style.content_margin_top = 22
+	panel_style.content_margin_bottom = 22
+	panel.add_theme_stylebox_override("panel", panel_style)
+	center.add_child(panel)
+	var form := VBoxContainer.new()
+	form.add_theme_constant_override("separation", 11)
+	panel.add_child(form)
+	var title := Label.new()
+	title.text = "创建洪荒账号"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 23)
+	title.add_theme_color_override("font_color", Color("#f0dfbd"))
+	form.add_child(title)
+	var hint := Label.new()
+	hint.text = "注册后即可登录。账号 3–32 位，密码 12–72 位。"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_color_override("font_color", Color("#9eafc5"))
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	form.add_child(hint)
+	register_username_input = _make_register_field("账号（3–32 位字母、数字或下划线）")
+	email_input = _make_register_field("邮箱（可选）")
+	register_password_input = _make_register_field("密码（12–72 位）", true)
+	register_confirm_password_input = _make_register_field("确认密码", true)
+	for field in [register_username_input, email_input, register_password_input, register_confirm_password_input]:
+		form.add_child(field)
+	register_status_label = Label.new()
+	register_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	register_status_label.add_theme_color_override("font_color", Color("#e3b38d"))
+	register_status_label.custom_minimum_size.y = 28
+	form.add_child(register_status_label)
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 10)
+	form.add_child(buttons)
+	var cancel := Button.new()
+	cancel.text = "取消"
+	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cancel.pressed.connect(func(): register_overlay.hide())
+	login_screen.call("style_button", cancel, false)
+	buttons.add_child(cancel)
+	register_submit_button = Button.new()
+	register_submit_button.text = "立即注册"
+	register_submit_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	register_submit_button.pressed.connect(_on_register_pressed)
+	login_screen.call("style_button", register_submit_button, true)
+	buttons.add_child(register_submit_button)
+
+
+func _make_register_field(placeholder: String, secret: bool = false) -> LineEdit:
+	var field := LineEdit.new()
+	field.placeholder_text = placeholder
+	field.secret = secret
+	login_screen.call("style_input", field)
+	return field
+
+
+func _show_register_modal() -> void:
+	if request_busy:
+		return
+	register_username_input.text = username_input.text.strip_edges()
+	register_status_label.text = "请填写账号信息。"
+	register_overlay.show()
+	register_username_input.grab_focus()
+
+
+func _build_auth_loading_overlay() -> void:
+	auth_loading_overlay = ColorRect.new()
+	auth_loading_overlay.color = Color(0.015, 0.025, 0.04, 0.62)
+	auth_loading_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	auth_loading_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	auth_loading_overlay.hide()
+	login_screen.add_child(auth_loading_overlay)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	auth_loading_overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(300, 130)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#182838")
+	style.border_color = Color("#9c7947")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(12)
+	style.content_margin_left = 22
+	style.content_margin_right = 22
+	style.content_margin_top = 18
+	style.content_margin_bottom = 18
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 12)
+	panel.add_child(content)
+	auth_loading_label = Label.new()
+	auth_loading_label.text = "正在验证……"
+	auth_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	auth_loading_label.add_theme_color_override("font_color", Color("#f0dfbd"))
+	content.add_child(auth_loading_label)
+	auth_loading_bar = ProgressBar.new()
+	auth_loading_bar.custom_minimum_size.y = 12
+	auth_loading_bar.indeterminate = true
+	auth_loading_bar.show_percentage = false
+	content.add_child(auth_loading_bar)
+
+
+func _show_auth_loading(message: String) -> void:
+	if not is_instance_valid(auth_loading_overlay):
+		return
+	auth_loading_label.text = message
+	auth_loading_overlay.show()
+	var center := auth_loading_overlay.get_child(0)
+	if center.get_child_count() > 0:
+		var panel := center.get_child(0) as Control
+		panel.modulate.a = 0.0
+		panel.scale = Vector2(0.96, 0.96)
+		var tween := create_tween()
+		tween.set_parallel(true)
+		tween.tween_property(panel, "modulate:a", 1.0, 0.18)
+		tween.tween_property(panel, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _hide_auth_loading() -> void:
+	if is_instance_valid(auth_loading_overlay):
+		auth_loading_overlay.hide()
+
+
+func _build_lobby_loading_overlay() -> void:
+	lobby_loading_overlay = ColorRect.new()
+	lobby_loading_overlay.color = Color(0.015, 0.025, 0.04, 0.78)
+	lobby_loading_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	lobby_loading_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	lobby_loading_overlay.z_index = 80
+	lobby_loading_overlay.hide()
+	lobby_root.add_child(lobby_loading_overlay)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	lobby_loading_overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(380, 160)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#152333")
+	style.border_color = Color("#b18d58")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 24
+	style.content_margin_right = 24
+	style.content_margin_top = 22
+	style.content_margin_bottom = 22
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 16)
+	panel.add_child(content)
+	lobby_loading_label = Label.new()
+	lobby_loading_label.text = "正在准备进入洪荒……"
+	lobby_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lobby_loading_label.add_theme_color_override("font_color", Color("#f0dfbd"))
+	content.add_child(lobby_loading_label)
+	lobby_loading_bar = ProgressBar.new()
+	lobby_loading_bar.custom_minimum_size.y = 14
+	lobby_loading_bar.indeterminate = true
+	lobby_loading_bar.show_percentage = false
+	content.add_child(lobby_loading_bar)
+	var hint := Label.new()
+	hint.text = "正在与中心服和世界服务器建立安全连接，请稍候"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color("#9eafc5"))
+	content.add_child(hint)
+
+
+func _show_lobby_loading(message: String) -> void:
+	if not is_instance_valid(lobby_loading_overlay):
+		return
+	lobby_loading_label.text = message
+	lobby_loading_overlay.show()
+	var center := lobby_loading_overlay.get_child(0)
+	if center.get_child_count() > 0:
+		var panel := center.get_child(0) as Control
+		panel.modulate.a = 0.0
+		panel.scale = Vector2(0.96, 0.96)
+		var tween := create_tween()
+		tween.set_parallel(true)
+		tween.tween_property(panel, "modulate:a", 1.0, 0.2)
+		tween.tween_property(panel, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _set_lobby_loading(message: String) -> void:
+	if is_instance_valid(lobby_loading_label):
+		lobby_loading_label.text = message
+
+
+func _hide_lobby_loading() -> void:
+	if is_instance_valid(lobby_loading_overlay):
+		lobby_loading_overlay.hide()
+	if is_instance_valid(lobby_enter_button):
+		lobby_enter_button.disabled = false
+
+
+func _fail_world_entry(message: String) -> void:
+	scene_transitioning = false
+	scene_load_active = false
+	if is_instance_valid(world_connection_timer):
+		world_connection_timer.stop()
+	if world_network != null and is_instance_valid(world_network):
+		if HHSession.world_network == world_network:
+			HHSession.world_network = null
+		world_network.close()
+		world_network.queue_free()
+		world_network = null
+	_hide_lobby_loading()
+	_set_status(message)
+	if is_instance_valid(lobby_status_label):
+		lobby_status_label.text = message
+
+
+func _fail_world_scene_loading(message: String) -> void:
+	var failed_path := scene_load_path
+	scene_load_active = false
+	scene_load_path = ""
+	_fail_world_entry(message)
+	if not failed_path.is_empty():
+		push_error("World scene load failed: " + failed_path + " — " + message)
+
+
+func _on_world_rejected(reason: String) -> void:
+	_fail_world_entry("进入游戏失败：" + reason)
+
+
+func _on_world_connection_error(message: String) -> void:
+	_fail_world_entry("进入游戏失败：" + message)
+
+
+func _on_world_disconnected() -> void:
+	if scene_load_active:
+		_fail_world_scene_loading("进入游戏失败：场景加载期间与世界服务器的连接断开。")
+	elif not scene_transitioning and is_instance_valid(lobby_root) and lobby_root.visible:
+		_fail_world_entry("进入游戏失败：与世界服务器的连接已断开，请重试。")
+
+
+func _on_world_connection_timeout() -> void:
+	_fail_world_entry("进入游戏超时：世界服务器在 25 秒内没有完成验证，请检查服务器状态后重试。")
+
+
+func _on_exit_game_pressed() -> void:
+	if is_instance_valid(exit_game_dialog):
+		exit_game_dialog.popup_centered()
+
+
+func _on_switch_account_pressed() -> void:
+	if request_busy:
+		return
+	lobby_switch_account_button.disabled = true
+	_enqueue(HTTPClient.METHOD_POST, "/api/v1/auth/logout", {}, true, "logout")
+
+
+func _clear_local_authentication() -> void:
+	access_token = ""
+	HHSession.access_token = ""
+	HHSession.api_base = api_base
+	current_character.clear()
+	entry_data.clear()
+	worlds.clear()
+	if is_instance_valid(lobby_switch_account_button):
+		lobby_switch_account_button.disabled = false
+	_show_login_screen()
+	_set_status("已退出当前账号。")
+
+

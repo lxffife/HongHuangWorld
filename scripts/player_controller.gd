@@ -4,11 +4,13 @@ const UnderworldVisualFactory = preload("res://scripts/underworld_visual_factory
 const VisualModelLibrary = preload("res://scripts/visual_model_library.gd")
 const EquipmentVisualFactory = preload("res://scripts/equipment_visual_factory.gd")
 const HumanoidAnimationDriver = preload("res://scripts/humanoid_animation_driver.gd")
+const SoulFormVisualController = preload("res://scripts/soul_form_visual_controller.gd")
 
 @export var move_speed := 5.5
 @export var acceleration := 18.0
 @export var gravity := 18.0
 @export var jump_velocity := 6.5
+@export var preview_fly_speed := 12.0
 @export var mouse_sensitivity := 0.0025
 
 var camera_pivot: Node3D
@@ -17,6 +19,12 @@ var hit_reaction_time := 0.0
 var hit_reaction_strength := 0.0
 var hit_reaction_duration := 0.32
 var camera: Camera3D
+var camera_spring: SpringArm3D
+var camera_distance := 4.2
+var camera_distance_target := 4.2
+var camera_distance_min := 1.8
+var camera_distance_max := 12.0
+var camera_zoom_step := 0.85
 var visual: MeshInstance3D
 var player_humanoid: Node3D
 var humanoid_animation_time := 0.0
@@ -37,6 +45,7 @@ var soul_trait_life_ring: MeshInstance3D
 var soul_growth_rings: Array[MeshInstance3D] = []
 var soul_growth_shell: MeshInstance3D
 var soul_fusion_ring: MeshInstance3D
+var soul_visual_controller: Node3D
 var birth_resonance_root: Node3D
 var soul_growth_stage := 1
 var soul_form_enabled := false
@@ -47,6 +56,7 @@ var pitch := -0.18
 var input_send_accumulator := 0.0
 var input_sequence := 0
 var jump_pending := false
+var flight_mode := false
 var is_dead := false
 var current_move_input := Vector2.ZERO
 var auto_navigation_target: Vector3 = Vector3.ZERO
@@ -102,14 +112,14 @@ func _build_player() -> void:
 	camera_pivot.name = "CameraPivot"
 	camera_pivot.position = camera_pivot_base_position
 	add_child(camera_pivot)
-	var spring := SpringArm3D.new()
-	spring.spring_length = 4.2
-	spring.margin = 0.2
-	camera_pivot.add_child(spring)
+	camera_spring = SpringArm3D.new()
+	camera_spring.spring_length = camera_distance
+	camera_spring.margin = 0.2
+	camera_pivot.add_child(camera_spring)
 	camera = Camera3D.new()
 	camera.current = true
 	camera.fov = 72.0
-	spring.add_child(camera)
+	camera_spring.add_child(camera)
 	camera_pivot.rotation.x = pitch
 
 func _ensure_input_actions() -> void:
@@ -164,8 +174,16 @@ func is_move_key_pressed(direction: String) -> bool:
 	return false
 
 func _get_move_input() -> Vector2:
-	var x := float(_is_move_key_down(KEY_D, KEY_D)) - float(_is_move_key_down(KEY_A, KEY_A))
-	var y := float(_is_move_key_down(KEY_S, KEY_S)) - float(_is_move_key_down(KEY_W, KEY_W))
+	if _is_text_input_focused():
+		return Vector2.ZERO
+	# Read the configured actions as well as physical keys. This keeps direct
+	# scene previews, remapped controls and synthetic input tests consistent.
+	var right := Input.is_action_pressed("move_right") or _is_move_key_down(KEY_D, KEY_D)
+	var left := Input.is_action_pressed("move_left") or _is_move_key_down(KEY_A, KEY_A)
+	var back := Input.is_action_pressed("move_back") or _is_move_key_down(KEY_S, KEY_S)
+	var forward := Input.is_action_pressed("move_forward") or _is_move_key_down(KEY_W, KEY_W)
+	var x := float(right) - float(left)
+	var y := float(back) - float(forward)
 	var input_vector := Vector2(x, y)
 	return input_vector.normalized() if input_vector.length_squared() > 1.0 else input_vector
 
@@ -181,9 +199,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if is_dead:
 		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_G:
+		flight_mode = not flight_mode
+		jump_pending = false
+		print("[Flight] " + ("飞行模式已开启：Space 上升、Ctrl 下降、G 关闭。" if flight_mode else "飞行模式已关闭。"))
+		return
 	if event is InputEventMouseButton:
-		# World-scene _input owns left-click combat so it can report clicks
-		# before UI/unhandled-input routing. Player controller keeps camera look.
+		# World-scene _input owns left-click combat. Wheel zoom remains available
+		# without requiring mouse capture, like a conventional third-person MMO.
+		if event.pressed:
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+				camera_distance_target = maxf(camera_distance_min, camera_distance_target - camera_zoom_step)
+			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				camera_distance_target = minf(camera_distance_max, camera_distance_target + camera_zoom_step)
 		return
 	elif event.is_action_pressed("jump"):
 		jump_pending = true
@@ -309,6 +337,31 @@ func _physics_process(delta: float) -> void:
 		var target_yaw := atan2(-direction.x, -direction.z)
 		visual.rotation.y = lerp_angle(visual.rotation.y, target_yaw, 12.0 * delta)
 
+	# Direct F6 world previews have no authoritative WorldServer. Use a
+	# local flight controller so artists can inspect the complete city layout.
+	# Hold Space to climb; releasing it restores gravity and the player descends.
+	# Ctrl is an optional fast descent; Shift boosts horizontal and vertical speed.
+	if bool(HHSession.world_snapshot.get("preview_mode", false)):
+		var fly_speed := preview_fly_speed
+		if Input.is_physical_key_pressed(KEY_SHIFT):
+			fly_speed *= 3.0
+		velocity.x = direction.x * move_speed
+		velocity.z = direction.z * move_speed
+		if Input.is_physical_key_pressed(KEY_SPACE):
+			velocity.y = fly_speed
+		elif Input.is_physical_key_pressed(KEY_CTRL):
+			velocity.y = -fly_speed
+		else:
+			# No lift while Space is released: gravity smoothly reverses the climb.
+			velocity.y = maxf(velocity.y - gravity * delta, -fly_speed * 2.0)
+		move_and_slide()
+		# The offline preview has no authoritative ground physics. Keep the
+		# character at the local ground plane rather than falling below the map.
+		if global_position.y < 0.15:
+			global_position.y = 0.15
+			velocity.y = 0.0
+		jump_pending = false
+		return
 	input_send_accumulator += delta
 	if input_send_accumulator >= 0.05:
 		input_send_accumulator = 0.0
@@ -317,7 +370,13 @@ func _physics_process(delta: float) -> void:
 		last_send_error = OK
 		if movement_network_ready:
 			input_sequence += 1
-			var send_error: Error = network.send_input(direction.x, direction.z, input_sequence, jump_pending)
+			var send_error: Error = network.send_input(
+				direction.x, direction.z, input_sequence,
+				jump_pending and not flight_mode,
+				flight_mode,
+				flight_mode and Input.is_physical_key_pressed(KEY_SPACE),
+				flight_mode and Input.is_physical_key_pressed(KEY_CTRL)
+			)
 			if send_error == OK:
 				jump_pending = false
 			last_send_error = send_error
@@ -329,11 +388,16 @@ func set_soul_form(enabled: bool, stage: int = 1, visual_scale: float = 0.35, af
 	if not is_instance_valid(visual) or not is_instance_valid(collision_shape):
 		return
 	soul_form_enabled = enabled
-	soul_form_scale = clampf(visual_scale / 0.35, 0.85, 3.8)
+	# Soul growth changes the surrounding seal size, not the physical player collider or body scale.
+	soul_form_scale = clampf(visual_scale / 0.35, 0.85, 1.55)
 	if not enabled:
 		visual.mesh = null
 		if is_instance_valid(player_humanoid):
 			player_humanoid.visible = true
+		if is_instance_valid(soul_visual_controller):
+			soul_visual_controller.call("restore_humanoid")
+			soul_visual_controller.queue_free()
+			soul_visual_controller = null
 		visual.material_override = base_visual_material
 		visual.position = Vector3(0.0, 0.9, 0.0)
 		visual.scale = Vector3.ONE
@@ -351,53 +415,27 @@ func set_soul_form(enabled: bool, stage: int = 1, visual_scale: float = 0.35, af
 				growth_ring.visible = false
 		return
 
+	# Underworld players remain humanoid: only their rendering becomes spectral.
+	# Keep the original capsule collider, movement speed and camera framing so
+	# this visual change cannot break navigation or server movement prediction.
+	visual.mesh = null
+	visual.position = Vector3(0.0, 0.9, 0.0)
+	visual.scale = Vector3.ONE
+	visual.material_override = null
 	if is_instance_valid(player_humanoid):
-		player_humanoid.visible = false
-	var orb := SphereMesh.new()
-	orb.radius = 0.34
-	orb.height = 0.68
-	orb.radial_segments = 24
-	orb.rings = 12
-	visual.mesh = orb
-	visual.position = Vector3(0.0, 0.42, 0.0)
-	visual.scale = Vector3.ONE * clampf(visual_scale / 0.35, 0.85, 3.8)
-	var spirit_material := StandardMaterial3D.new()
-	spirit_material.albedo_color = Color(0.30, 0.82, 1.0, 0.72)
-	spirit_material.emission_enabled = true
-	spirit_material.emission = Color(0.12, 0.62, 1.0)
-	spirit_material.emission_energy_multiplier = 2.4 + float(maxi(stage - 1, 0)) * 0.35
-	spirit_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	spirit_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	visual.material_override = spirit_material
-
-	var sphere_shape := SphereShape3D.new()
-	sphere_shape.radius = 0.3 * clampf(visual_scale / 0.35, 0.85, 3.0)
-	collision_shape.shape = sphere_shape
-	collision_shape.position = Vector3(0.0, 0.36, 0.0)
-	camera_pivot.position.y = 0.72
-	move_speed = 4.8
-
-	if not is_instance_valid(soul_orb_halo):
-		soul_orb_halo = MeshInstance3D.new()
-		soul_orb_halo.name = "SoulOrbHalo"
-		var torus := TorusMesh.new()
-		torus.inner_radius = 0.42
-		torus.outer_radius = 0.48
-		torus.rings = 32
-		torus.ring_segments = 8
-		soul_orb_halo.mesh = torus
-		var halo_material := StandardMaterial3D.new()
-		halo_material.albedo_color = Color(0.22, 0.72, 1.0, 0.55)
-		halo_material.emission_enabled = true
-		halo_material.emission = Color(0.08, 0.48, 1.0)
-		halo_material.emission_energy_multiplier = 1.6
-		halo_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		halo_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		soul_orb_halo.material_override = halo_material
-		soul_orb_halo.position = Vector3(0.0, 0.42, 0.0)
-		add_child(soul_orb_halo)
-	soul_orb_halo.visible = true
-	soul_orb_halo.scale = Vector3.ONE * clampf(visual_scale / 0.35, 0.85, 3.8)
+		player_humanoid.visible = true
+	collision_shape.shape = base_collision_shape
+	collision_shape.position = Vector3(0.0, 0.9, 0.0)
+	camera_pivot.position.y = 1.45
+	move_speed = 5.5
+	if not is_instance_valid(soul_visual_controller):
+		soul_visual_controller = SoulFormVisualController.new()
+		soul_visual_controller.name = "SoulFormVisualController"
+		add_child(soul_visual_controller)
+		soul_visual_controller.call("configure", player_humanoid, affinities)
+	else:
+		soul_visual_controller.call("set_element_affinities", affinities)
+	soul_visual_controller.scale = Vector3.ONE * clampf(1.0 + float(maxi(stage - 1, 0)) * 0.035, 1.0, 1.16)
 	_apply_soul_affinity_visuals(affinities)
 	_apply_soul_growth_visuals(growth_stage)
 	_apply_soul_fusion_visuals(fusion_names)
@@ -622,6 +660,15 @@ func _apply_soul_affinity_visuals(affinities: Dictionary) -> void:
 	soul_trait_life_ring.scale = Vector3.ONE * soul_form_scale
 
 
+func set_ghost_qi(current: int, maximum: int) -> void:
+	if is_instance_valid(soul_visual_controller) and soul_visual_controller.has_method("set_ghost_qi"):
+		soul_visual_controller.call("set_ghost_qi", current, maximum)
+
+
+func play_soul_arrival_animation(arrival_type: String = "soul_pool") -> void:
+	if is_instance_valid(soul_visual_controller) and soul_visual_controller.has_method("play_arrival_animation"):
+		soul_visual_controller.call("play_arrival_animation", arrival_type)
+
 func play_hit_reaction(damage: int, attack_style: String = "") -> void:
 	# A confirmed incoming hit always interrupts unattended travel.
 	clear_auto_navigation_target()
@@ -734,9 +781,7 @@ func _clear_hit_flash_visual(root: Node, material: StandardMaterial3D) -> void:
 func _spawn_hit_flash(attack_style: String) -> void:
 	if not is_instance_valid(visual):
 		return
-	var previous: StandardMaterial3D = null
-	if visual.has_meta("hit_flash_material"):
-		previous = visual.get_meta("hit_flash_material") as StandardMaterial3D
+	var previous := visual.get_meta("hit_flash_material", null) as StandardMaterial3D
 	if is_instance_valid(previous):
 		_clear_hit_flash_recursive(visual, previous)
 	var flash := StandardMaterial3D.new()
@@ -784,6 +829,59 @@ func _spawn_hit_reaction_visual(attack_style: String) -> void:
 	tween.tween_property(material, "albedo_color:a", 0.0, 0.34)
 	tween.tween_property(material, "emission_energy_multiplier", 0.0, 0.34)
 	tween.chain().tween_callback(Callable(ring, "queue_free"))
+
+func play_ghost_cast_animation() -> void:
+	if not soul_form_enabled or not is_instance_valid(visual):
+		play_attack_animation()
+		return
+	attack_animation_style = "staff_cast"
+	attack_animation_time = 0.46
+	HHAudio.play_combat("spell", 1.0)
+	var tint := Color("#64c9ee")
+	if is_instance_valid(soul_visual_controller) and soul_visual_controller.has_method("get_element_color"):
+		tint = soul_visual_controller.call("get_element_color")
+	var charge := MeshInstance3D.new()
+	charge.name = "GhostQiCastCharge"
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.18
+	sphere.height = 0.36
+	sphere.radial_segments = 16
+	sphere.rings = 8
+	charge.mesh = sphere
+	charge.position = Vector3(0.0, 0.48, -0.42)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(tint.r, tint.g, tint.b, 0.82)
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.emission_enabled = true
+	material.emission = tint
+	material.emission_energy_multiplier = 2.8
+	charge.material_override = material
+	visual.add_child(charge)
+	var ring := MeshInstance3D.new()
+	ring.name = "GhostQiCastRing"
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.20
+	torus.outer_radius = 0.26
+	torus.rings = 24
+	torus.ring_segments = 8
+	ring.mesh = torus
+	ring.position = charge.position
+	ring.rotation.x = PI * 0.5
+	ring.material_override = material.duplicate()
+	visual.add_child(ring)
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(charge, "scale", Vector3.ONE * 2.8, 0.42)
+	tween.tween_property(charge, "position:z", -1.1, 0.42)
+	tween.tween_property(material, "albedo_color:a", 0.0, 0.42)
+	tween.tween_property(material, "emission_energy_multiplier", 0.0, 0.42)
+	var ring_material := ring.material_override as StandardMaterial3D
+	tween.tween_property(ring, "scale", Vector3.ONE * 2.4, 0.42)
+	tween.tween_property(ring_material, "albedo_color:a", 0.0, 0.42)
+	tween.chain().tween_callback(Callable(charge, "queue_free"))
+	tween.parallel().tween_callback(Callable(ring, "queue_free"))
+
 
 func play_attack_animation() -> void:
 	if hit_animation_time > 0.0:
@@ -868,6 +966,9 @@ func _spawn_attack_sweep_visual() -> void:
 
 
 func _process(delta: float) -> void:
+	if is_instance_valid(camera_spring):
+		camera_distance = lerpf(camera_distance, camera_distance_target, 1.0 - exp(-12.0 * delta))
+		camera_spring.spring_length = camera_distance
 	if not is_dead and current_move_input.length() > 0.12 and is_on_floor():
 		footstep_audio_remaining -= delta
 		if footstep_audio_remaining <= 0.0:
@@ -891,7 +992,7 @@ func _process(delta: float) -> void:
 	if hit_reaction_time <= 0.0:
 		hit_reaction_strength = 0.0
 	hit_animation_time = maxf(hit_animation_time - delta, 0.0)
-	if not soul_form_enabled and is_instance_valid(player_humanoid):
+	if is_instance_valid(player_humanoid) and player_humanoid.visible:
 		humanoid_animation_time += delta
 		var moving := current_move_input.length() > 0.08
 		var stride := sin(humanoid_animation_time * (9.0 if moving else 1.8))
@@ -948,34 +1049,36 @@ func _process(delta: float) -> void:
 		return
 	soul_form_time += delta
 	var bob := sin(soul_form_time * 2.4) * 0.055
-	visual.position.y = 0.42 + bob
+	visual.position.y = 0.9 + bob
+	if is_instance_valid(soul_visual_controller):
+		soul_visual_controller.position.y = bob
 	if is_instance_valid(soul_orb_halo):
-		soul_orb_halo.position.y = 0.42 + bob
+		soul_orb_halo.position.y = 0.9 + bob
 		soul_orb_halo.rotation.y += delta * 0.65
 		var pulse := 1.0 + sin(soul_form_time * 2.0) * 0.035
 		soul_orb_halo.scale = Vector3.ONE * soul_form_scale * pulse
 	if is_instance_valid(soul_trait_ring) and soul_trait_ring.visible:
-		soul_trait_ring.position.y = 0.42 + bob
+		soul_trait_ring.position.y = 0.9 + bob
 		soul_trait_ring.rotation.y -= delta * 0.45
 	if is_instance_valid(soul_trait_shell) and soul_trait_shell.visible:
-		soul_trait_shell.position.y = 0.42 + bob
+		soul_trait_shell.position.y = 0.9 + bob
 	if is_instance_valid(soul_trait_rune_ring) and soul_trait_rune_ring.visible:
-		soul_trait_rune_ring.position.y = 0.42 + bob
+		soul_trait_rune_ring.position.y = 0.9 + bob
 		soul_trait_rune_ring.rotation.y += delta * 0.9
 	if is_instance_valid(soul_trait_life_ring) and soul_trait_life_ring.visible:
-		soul_trait_life_ring.position.y = 0.42 + bob
+		soul_trait_life_ring.position.y = 0.9 + bob
 		soul_trait_life_ring.rotation.y -= delta * 0.35
 	for i in range(soul_growth_rings.size()):
 		var growth_ring := soul_growth_rings[i]
 		if is_instance_valid(growth_ring) and growth_ring.visible:
-			growth_ring.position.y = 0.42 + bob
+			growth_ring.position.y = 0.9 + bob
 			growth_ring.rotation.y += delta * (0.22 + float(i) * 0.12)
 	if is_instance_valid(soul_growth_shell) and soul_growth_shell.visible:
-		soul_growth_shell.position.y = 0.42 + bob
+		soul_growth_shell.position.y = 0.9 + bob
 		var mature_pulse := 1.0 + sin(soul_form_time * 1.35) * 0.018
 		soul_growth_shell.scale = Vector3.ONE * soul_form_scale * 1.12 * mature_pulse
 	if is_instance_valid(soul_fusion_ring) and soul_fusion_ring.visible:
-		soul_fusion_ring.position.y = 0.42 + bob
+		soul_fusion_ring.position.y = 0.9 + bob
 		soul_fusion_ring.rotation.y += delta * 0.32
 		var seal_pulse := 1.0 + sin(soul_form_time * 1.8) * 0.025
 		soul_fusion_ring.scale = Vector3.ONE * soul_form_scale * 1.28 * seal_pulse

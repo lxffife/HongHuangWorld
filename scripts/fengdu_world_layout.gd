@@ -209,7 +209,7 @@ static func get_wall_segments() -> Array[Dictionary]:
 		for side_sign in [-1.0, 1.0]:
 			var z_side := "north" if z_sign > 0.0 else "south"
 			var x_side := "east" if side_sign > 0.0 else "west"
-			var x := side_sign * (GATE_WIDTH * 0.5 + segment_length * 0.5)
+			var x: float = float(side_sign) * (GATE_WIDTH * 0.5 + segment_length * 0.5)
 			result.append({
 				"id": "%s_wall_%s" % [z_side, x_side],
 				"center": Vector3(x, WALL_HEIGHT * 0.5, z_sign * CITY_HALF),
@@ -217,7 +217,7 @@ static func get_wall_segments() -> Array[Dictionary]:
 			})
 			var x_side_name := "east" if z_sign > 0.0 else "west"
 			var z_side_name := "north" if side_sign > 0.0 else "south"
-			var z := side_sign * (GATE_WIDTH * 0.5 + segment_length * 0.5)
+			var z: float = float(side_sign) * (GATE_WIDTH * 0.5 + segment_length * 0.5)
 			result.append({
 				"id": "%s_wall_%s" % [x_side_name, z_side_name],
 				"center": Vector3(z_sign * CITY_HALF, WALL_HEIGHT * 0.5, z),

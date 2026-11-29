@@ -4,11 +4,16 @@ const UnderworldVisualFactory = preload("res://scripts/underworld_visual_factory
 const VisualModelLibrary = preload("res://scripts/visual_model_library.gd")
 const EquipmentVisualFactory = preload("res://scripts/equipment_visual_factory.gd")
 const HumanoidAnimationDriver = preload("res://scripts/humanoid_animation_driver.gd")
+const SoulFormVisualController = preload("res://scripts/soul_form_visual_controller.gd")
 const MonsterAnimationDriver = preload("res://scripts/monster_animation_driver.gd")
+const BossCombatPresentation = preload("res://scripts/boss_combat_presentation.gd")
+const BossArenaVisualBuilder = preload("res://scripts/boss_arena_visual_builder.gd")
 const QingyunVisualFactory = preload("res://scripts/qingyun_visual_factory.gd")
 const FriendPanelScript = preload("res://scripts/friend_panel.gd")
 const WorldMiniMapScript = preload("res://scripts/world_minimap.gd")
 const WorldRegionCatalog = preload("res://scripts/world_region_catalog.gd")
+const WorldSpawnPolicy = preload("res://scripts/world_spawn_policy.gd")
+const FengduMonsterEcologyCatalog = preload("res://scripts/fengdu_monster_ecology_catalog.gd")
 const WorldMapCatalog = preload("res://scripts/world_map_catalog.gd")
 const WorldMapViewScript = preload("res://scripts/world_map_view.gd")
 const WorldTerrainBuilder = preload("res://scripts/world_terrain_builder.gd")
@@ -37,6 +42,9 @@ var wallet_http: HTTPRequest
 var wallet_request_busy := false
 var wallet_refresh_pending := false
 var wallet_label: Label
+var nether_stone_balance := 0
+var hell_gate_confirm_dialog: ConfirmationDialog
+var hell_gate_teleport_pending := false
 var wallet_refresh_timer: Timer
 var soul_essence_http: HTTPRequest
 var soul_essence_profile: Dictionary = {}
@@ -51,6 +59,15 @@ var progression_request_context := ""
 var reconnect_http: HTTPRequest
 var reconnect_network: HHWorldNetwork
 var reconnect_request_busy := false
+var network_overlay: Control
+var network_overlay_status: Label
+var network_overlay_elapsed: Label
+var network_overlay_diagnostics: Label
+var network_overlay_retry_button: Button
+var network_retry_timer: Timer
+var network_disconnected_elapsed := 0.0
+var network_retry_attempts := 0
+var network_overlay_restore_mouse_mode := Input.MOUSE_MODE_CAPTURED
 var chat_panel: PanelContainer
 var chat_log: VBoxContainer
 var chat_input: LineEdit
@@ -75,6 +92,7 @@ var local_player: Variant
 var terrain_chunk_streamer: Node
 var world_terrain_root: Node3D
 var hell_floor_visual_root: Node3D
+var hell_hazard_visual_tween: Tween
 var hell_trial_panel: Variant
 var hell_trial_open_button: Button
 var hell_trial_hud_panel: PanelContainer
@@ -107,7 +125,17 @@ var help_restore_mouse_captured := false
 var death_panel: PanelContainer
 var death_message_label: Label
 var compact_hud_panel: PanelContainer
+var compact_hud_content: VBoxContainer
 var compact_hud_label: Label
+var network_status_button: Button
+var network_status_panel: PanelContainer
+var network_status_label: Label
+var network_status_heading: Label
+var network_status_rtt: Label
+var network_test_button: Button
+var network_status_timer: Timer
+var network_status_panel_open := false
+var network_test_notice := ""
 var details_toggle_button: Button
 var details_visible := false
 var vitals_panel: PanelContainer
@@ -117,6 +145,9 @@ var health_bar: ProgressBar
 var mana_bar: ProgressBar
 var spell_cooldown_labels: Dictionary = {}
 var spell_mastery_labels: Dictionary = {}
+var spell_hotbar_panel: PanelContainer
+var spell_hotbar_grid: GridContainer
+var combat_resource_panel: PanelContainer
 var spell_cooldown_remaining: Dictionary = {"fireball": 0.0, "ice_bolt": 0.0, "taunt": 0.0, "revive": 0.0, "life_mend": 0.0, "guardian_aegis": 0.0, "purify": 0.0}
 var shield_status_label: Label
 var shield_remaining := 0.0
@@ -160,6 +191,14 @@ var target_health_bar: ProgressBar
 var target_status_label: Label
 var target_health_fill_style: StyleBoxFlat
 var target_panel_style: StyleBoxFlat
+var boss_combat_panel: PanelContainer
+var boss_combat_name_label: Label
+var boss_combat_phase_label: Label
+var boss_combat_health_label: Label
+var boss_combat_health_bar: ProgressBar
+var boss_combat_health_fill: StyleBoxFlat
+var boss_event_banner: PanelContainer
+var boss_event_banner_label: Label
 var combat_summary_label: Label
 var combat_summary_toggle_button: Button
 var combat_summary_expanded := false
@@ -195,6 +234,18 @@ var minimap_auto_navigation_button: Button
 var minimap_navigation_target: Dictionary = {}
 var minimap_auto_navigation_enabled := false
 var minimap_refresh_accumulator := 0.0
+var boss_encounter_refresh_accumulator := 0.0
+var boss_encounter_notified: Dictionary = {}
+var boss_combat_log: Array[String] = []
+var boss_combat_log_expanded := false
+var boss_combat_log_toggle_button: Button
+var boss_combat_log_label: Label
+var boss_encounter_stats: Dictionary = {}
+var monster_attack_event_states: Dictionary = {}
+var boss_settlement_panel: PanelContainer
+var boss_settlement_title: Label
+var boss_settlement_details: Label
+var boss_settlement_rewards: Label
 var target_selection_ring: MeshInstance3D
 var floating_combat_labels: Dictionary = {}
 var floating_combat_lifetimes: Dictionary = {}
@@ -202,6 +253,8 @@ var drops: Dictionary = {}
 var drop_targets: Dictionary = {}
 var projectiles: Dictionary = {}
 var projectile_targets: Dictionary = {}
+var pending_soul_projectile_color := Color("#9a79d0")
+var pending_soul_projectile_color_valid := false
 var inventory_http: HTTPRequest
 var salvage_http: HTTPRequest
 var salvage_busy := false
@@ -212,12 +265,16 @@ var crafting_busy := false
 var inventory_button: Button
 var inventory_panel: PanelContainer
 var inventory_status: Label
-var inventory_items: VBoxContainer
+var inventory_items: GridContainer
 var inventory_cache: Array = []
+var inventory_max_slots := 40
 var inventory_filter := "all"
+var inventory_filter_buttons: Dictionary = {}
 var inventory_sort_mode := "quality"
 var inventory_sort_option: OptionButton
-var inventory_equipment: VBoxContainer
+var inventory_equipment: GridContainer
+var hud_shortcut_panel: PanelContainer
+var hud_shortcut_grid: GridContainer
 var equipment_http: HTTPRequest
 var equipment_action_http: HTTPRequest
 var consumable_http: HTTPRequest
@@ -289,6 +346,7 @@ var player_slow_visual_remaining := 0.0
 var player_poison_visual_remaining := 0.0
 var npc_current_interaction_id := ""
 var leaving_for_reincarnation := false
+var underworld_arrival_visual_played := false
 var npc_selected_id := ""
 var npc_request_busy := false
 var shop_http: HTTPRequest
@@ -307,10 +365,12 @@ func _ready() -> void:
 		hud_label.clip_text = false
 		hud_label.max_lines_visible = 4
 		hud_label.add_theme_font_size_override("font_size", 13)
+	var local_preview := bool(HHSession.world_snapshot.get("preview_mode", false))
 	_build_environment()
 	_build_terrain()
 	_build_player()
 	_build_compact_hud()
+	_build_network_status_hud()
 	_build_chat_hud()
 	if not HHChatNetwork.message_received.is_connected(_on_chat_socket_message):
 		HHChatNetwork.message_received.connect(_on_chat_socket_message)
@@ -339,8 +399,9 @@ func _ready() -> void:
 		HHSession.world_network.pickup_event.connect(_on_pickup_event)
 		HHSession.world_network.chat_event.connect(_on_chat_event)
 		HHSession.world_network.disconnected.connect(_on_world_disconnected)
-		var spawn: Dictionary = HHSession.world_snapshot
-		local_target_position = Vector3(float(spawn.get("position_x", 0.0)), float(spawn.get("position_y", 0.15)), float(spawn.get("position_z", 0.0)))
+	var spawn: Dictionary = HHSession.world_snapshot
+	local_target_position = Vector3(float(spawn.get("position_x", 0.0)), float(spawn.get("position_y", 0.15)), float(spawn.get("position_z", 0.0)))
+	if is_instance_valid(local_player):
 		local_player.position = local_target_position
 	_refresh_current_region(false)
 	_update_hud()
@@ -357,8 +418,9 @@ func _ready() -> void:
 	wallet_refresh_timer.wait_time = 15.0
 	wallet_refresh_timer.timeout.connect(_request_wallet)
 	add_child(wallet_refresh_timer)
-	wallet_refresh_timer.start()
-	_request_wallet()
+	if not local_preview:
+		wallet_refresh_timer.start()
+		_request_wallet()
 	soul_essence_http = HTTPRequest.new()
 	soul_essence_http.timeout = 10.0
 	add_child(soul_essence_http)
@@ -369,7 +431,10 @@ func _ready() -> void:
 	soul_choice_http.request_completed.connect(_on_soul_choice_request_completed)
 	_build_soul_choice_ui()
 	_apply_world_player_form()
-	_request_soul_essence()
+	_update_mana_vitals(int(HHSession.world_snapshot.get("mana", 0)), int(HHSession.world_snapshot.get("max_mana", 0)))
+	_play_underworld_arrival_visual()
+	if not local_preview:
+		_request_soul_essence()
 	respawn_http = HTTPRequest.new()
 	respawn_http.timeout = 12.0
 	add_child(respawn_http)
@@ -387,14 +452,28 @@ func _ready() -> void:
 	reconnect_http.timeout = 12.0
 	add_child(reconnect_http)
 	reconnect_http.request_completed.connect(_on_reconnect_request_completed)
-	_refresh_character_status()
+	_build_network_overlay(get_node_or_null("HUD") as CanvasLayer)
+	network_retry_timer = Timer.new()
+	network_retry_timer.one_shot = true
+	network_retry_timer.timeout.connect(_on_network_retry_timeout)
+	add_child(network_retry_timer)
+	if not local_preview:
+		_refresh_character_status()
+	else:
+		progression_label.text = "离线预览模式：角色成长、经济与社交请求已停用。"
+		breakthrough_button.disabled = true
+		awaken_bloodline_button.disabled = true
+		train_technique_button.disabled = true
 	_build_inventory_ui()
 	_build_party_ui()
 	_build_npc_ui()
 	_build_death_ui()
 	get_viewport().size_changed.connect(_layout_hud)
 	_layout_hud()
-	_request_world_npcs()
+	# Re-apply once deferred Control layout has settled so the bottom-center shortcuts cannot remain at their construction coordinates.
+	call_deferred("_layout_hud")
+	if not local_preview:
+		_request_world_npcs()
 	_show_notification("已进入「" + _world_display_name(str(HHSession.world_snapshot.get("world_id", ""))) + "」", 5.0)
 
 func _refresh_character_status() -> void:
@@ -555,6 +634,9 @@ func _on_progression_request_completed(result: int, response_code: int, _headers
 	train_technique_button.text = "修炼功法 · " + starter_technique_name + "（熟练度 " + str(starter_technique_proficiency) + "）"
 	train_technique_button.disabled = starter_technique_id.is_empty() or cultivation < starter_technique_grade * 100
 	var attributes: Dictionary = data.get("attributes", {})
+	if _map_world_id() == "underworld_fengdu" and not attributes.is_empty():
+		soul_essence_profile["character_attributes"] = attributes.duplicate(true)
+		_apply_world_player_form()
 	var unspent_points := int(progression.get("unspent_attribute_points", 0))
 	attribute_points_label.text = "可分配属性点：" + str(unspent_points) + "  |  力量 " + str(attributes.get("strength", 0)) + " · 体魄 " + str(attributes.get("constitution", 0)) + " · 敏捷 " + str(attributes.get("agility", 0)) + " · 灵识 " + str(attributes.get("spirit", 0)) + " · 元气 " + str(attributes.get("vitality", 0))
 	for button in [strength_button, constitution_button, agility_button, spirit_button, vitality_button]:
@@ -610,11 +692,13 @@ func _build_compact_hud() -> void:
 	$HUD/Panel.offset_top = 146.0
 	$HUD/Panel.offset_bottom = 548.0
 	compact_hud_panel = PanelContainer.new()
-	compact_hud_panel.position = Vector2(18.0, 66.0)
+	# Anchor the world/character identity card close to the upper-left safe edge.
+	# Keep a small inset for window chrome and make the scene visible through it.
+	compact_hud_panel.position = Vector2.ZERO
 	compact_hud_panel.custom_minimum_size = Vector2(380.0, 96.0)
 	var compact_style := StyleBoxFlat.new()
-	compact_style.bg_color = Color(0.035, 0.055, 0.085, 0.88)
-	compact_style.border_color = Color("#526783")
+	compact_style.bg_color = Color(0.035, 0.055, 0.085, 0.78)
+	compact_style.border_color = Color(0.32, 0.40, 0.52, 0.72)
 	compact_style.set_border_width_all(1)
 	compact_style.set_corner_radius_all(9)
 	compact_style.content_margin_left = 12.0
@@ -629,9 +713,12 @@ func _build_compact_hud() -> void:
 	compact_hud_label.custom_minimum_size = Vector2(356.0, 76.0)
 	compact_hud_label.add_theme_font_size_override("font_size", 12)
 	compact_hud_label.add_theme_color_override("font_color", Color("#e2e8f0"))
-	compact_hud_panel.add_child(compact_hud_label)
+	compact_hud_content = VBoxContainer.new()
+	compact_hud_content.add_theme_constant_override("separation", 2)
+	compact_hud_panel.add_child(compact_hud_content)
+	compact_hud_content.add_child(compact_hud_label)
 	details_toggle_button = Button.new()
-	details_toggle_button.text = "角色 · 修炼"
+	details_toggle_button.text = "🧘 修炼"
 	details_toggle_button.position = Vector2(18.0, 118.0)
 	details_toggle_button.custom_minimum_size = Vector2(112.0, 34.0)
 	details_toggle_button.pressed.connect(_toggle_details_panel)
@@ -725,6 +812,201 @@ func _on_soul_choice_request_completed(result: int, response_code: int, _headers
 	pending_rare_choice_record_id = ""
 	_show_notification("无相灵魄已融入来世资质", 4.0)
 	_request_soul_essence()
+
+
+func _build_network_status_hud() -> void:
+	var hud := get_node_or_null("HUD") as CanvasLayer
+	if hud == null:
+		return
+	network_status_button = Button.new()
+	network_status_button.name = "NetworkStatusButton"
+	network_status_button.text = "▂▄▆█"
+	network_status_button.tooltip_text = "网络质量检测中 · 点击查看详情"
+	network_status_button.custom_minimum_size = Vector2(44.0, 38.0)
+	network_status_button.flat = true
+	network_status_button.focus_mode = Control.FOCUS_NONE
+	_apply_button_theme(network_status_button)
+	network_status_button.add_theme_font_size_override("font_size", 22)
+	network_status_button.pressed.connect(_toggle_network_status_panel)
+	hud.add_child(network_status_button)
+	network_status_panel = PanelContainer.new()
+	network_status_panel.name = "NetworkStatusPanel"
+	network_status_panel.custom_minimum_size = Vector2(302.0, 304.0)
+	network_status_panel.visible = false
+	network_status_panel.z_index = 90
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color("#081521", 0.97)
+	panel_style.border_color = Color("#617b91")
+	panel_style.set_border_width_all(1)
+	panel_style.set_corner_radius_all(10)
+	panel_style.content_margin_left = 12.0
+	panel_style.content_margin_right = 12.0
+	panel_style.content_margin_top = 10.0
+	panel_style.content_margin_bottom = 10.0
+	network_status_panel.add_theme_stylebox_override("panel", panel_style)
+	hud.add_child(network_status_panel)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 7)
+	network_status_panel.add_child(layout)
+	var heading := Label.new()
+	heading.text = "网络质量"
+	heading.add_theme_color_override("font_color", Color("#e8c98d"))
+	heading.add_theme_font_size_override("font_size", 15)
+	layout.add_child(heading)
+	network_status_heading = Label.new()
+	network_status_heading.text = "正在检测连接……"
+	network_status_heading.add_theme_font_size_override("font_size", 13)
+	layout.add_child(network_status_heading)
+	network_status_rtt = Label.new()
+	network_status_rtt.text = "-- ms"
+	network_status_rtt.add_theme_font_size_override("font_size", 28)
+	network_status_rtt.add_theme_color_override("font_color", Color("#65d6a1"))
+	layout.add_child(network_status_rtt)
+	network_status_label = Label.new()
+	network_status_label.text = "正在读取网络状态……"
+	network_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	network_status_label.add_theme_color_override("font_color", Color("#d7e3ed"))
+	network_status_label.add_theme_font_size_override("font_size", 12)
+	layout.add_child(network_status_label)
+	network_test_button = Button.new()
+	network_test_button.text = "立即测速"
+	network_test_button.custom_minimum_size.y = 32.0
+	_apply_button_theme(network_test_button, true)
+	network_test_button.pressed.connect(_request_network_status_test)
+	layout.add_child(network_test_button)
+	var hint := Label.new()
+	hint.text = "使用游戏服务器心跳往返时间，不代表宽带下载速度。"
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_color_override("font_color", Color("#8fa4b6"))
+	hint.add_theme_font_size_override("font_size", 10)
+	layout.add_child(hint)
+	network_status_timer = Timer.new()
+	network_status_timer.name = "NetworkStatusRefreshTimer"
+	network_status_timer.wait_time = 1.0
+	network_status_timer.timeout.connect(_update_network_status_hud)
+	add_child(network_status_timer)
+	network_status_timer.start()
+	_update_network_status_hud()
+	call_deferred("_layout_hud")
+
+
+func _toggle_network_status_panel() -> void:
+	network_status_panel_open = not network_status_panel_open
+	_update_network_status_hud()
+	_layout_hud()
+
+
+func _request_network_status_test() -> void:
+	var network: Variant = HHSession.world_network
+	if network == null or not is_instance_valid(network) or not network.has_method("start_network_test"):
+		network_test_notice = "世界连接尚未建立，暂时无法测速。"
+		_update_network_status_hud()
+		return
+	var error: int = int(network.call("start_network_test"))
+	if error == OK:
+		network_test_notice = "正在进行 5 次延迟测量……"
+	elif error == ERR_BUSY:
+		network_test_notice = "当前有心跳等待响应或测速正在进行，请稍后再试。"
+	else:
+		network_test_notice = "测速请求失败，错误码：" + str(error)
+	_update_network_status_hud()
+
+
+func _update_network_status_hud() -> void:
+	if not is_instance_valid(network_status_button) or not is_instance_valid(network_status_label):
+		return
+	var network: Variant = HHSession.world_network
+	var stats: Dictionary = {}
+	if network != null and is_instance_valid(network) and network.has_method("get_network_stats"):
+		stats = network.call("get_network_stats")
+	var connected := bool(stats.get("connected", false))
+	var rtt := int(stats.get("rtt_ms", -1))
+	var ack_age := int(stats.get("ack_age_ms", -1))
+	var status_text := "未连接"
+	var status_color := Color("#ef7777")
+	if connected and ack_age >= 20000:
+		status_text = "服务器响应延迟"
+		status_color = Color("#ef7777")
+	elif connected and ack_age >= 12000:
+		status_text = "连接不稳定"
+		status_color = Color("#e6bd68")
+	elif connected:
+		if rtt < 0:
+			status_text = "已连接 · 等待测速"
+			status_color = Color("#e6bd68")
+		elif rtt <= 100:
+			status_text = "网络良好 · " + str(rtt) + " ms"
+			status_color = Color("#65d6a1")
+		elif rtt <= 180:
+			status_text = "网络一般 · " + str(rtt) + " ms"
+			status_color = Color("#e6bd68")
+		else:
+			status_text = "网络较差 · " + str(rtt) + " ms"
+			status_color = Color("#ef7777")
+	var signal_level := 0
+	if connected and ack_age < 12000:
+		if rtt >= 0 and rtt <= 100:
+			signal_level = 4
+		elif rtt >= 0 and rtt <= 180:
+			signal_level = 3
+		else:
+			signal_level = 1
+	elif connected:
+		signal_level = 1
+	var signal_glyphs := ["×", "▂", "▂▄", "▂▄▆", "▂▄▆█"]
+	network_status_button.text = signal_glyphs[signal_level]
+	network_status_button.tooltip_text = status_text + " · 点击查看网络详情"
+	network_status_button.add_theme_color_override("font_color", status_color)
+	if is_instance_valid(network_status_heading):
+		network_status_heading.text = status_text
+		network_status_heading.add_theme_color_override("font_color", status_color)
+	if is_instance_valid(network_status_rtt):
+		network_status_rtt.text = (str(rtt) + " ms") if connected and rtt >= 0 else "-- ms"
+		network_status_rtt.add_theme_color_override("font_color", status_color)
+	network_status_panel.visible = network_status_panel_open and hud_visible
+	var avg := float(stats.get("average_rtt_ms", -1.0))
+	var jitter := float(stats.get("jitter_ms", -1.0))
+	var minimum := int(stats.get("min_rtt_ms", -1))
+	var maximum := int(stats.get("max_rtt_ms", -1))
+	var samples := int(stats.get("sample_count", 0))
+	var missed := int(stats.get("missed_probes", 0))
+	var loss_percent := float(stats.get("heartbeat_loss_percent", 0.0))
+	var test_active := bool(stats.get("test_active", false))
+	var test_failed := bool(stats.get("test_failed", false))
+	var test_samples := int(stats.get("test_samples", 0))
+	var details := "连接状态：已连接" if connected else "连接状态：未连接"
+	if connected and ack_age >= 12000:
+		details += "（服务器心跳响应延迟）"
+	details += "\n当前延迟： " + (str(rtt) + " ms" if rtt >= 0 else "尚无样本")
+	details += "\n平均延迟： " + (str(roundi(avg)) + " ms" if avg >= 0.0 else "--")
+	details += "\n抖动估计： " + (str(roundi(jitter)) + " ms" if jitter >= 0.0 else "--")
+	details += "\n延迟范围： " + (str(minimum) + " / " + str(maximum) + " ms" if minimum >= 0 else "--")
+	details += "\n有效样本： " + str(samples) + " 次"
+	details += "\n未应答探测： " + str(missed) + " 次（累计）"
+	details += "\n心跳超时估算： " + ("%.1f%%" % loss_percent) + "（非真实传输层丢包率）"
+	details += "\n最近应答： " + (str(roundi(float(ack_age) / 1000.0)) + " 秒前" if ack_age >= 0 else "--")
+	if test_failed:
+		details += "\n五次测速：超时失败，可重新发起"
+	elif test_active:
+		details += "\n五次测速：进行中（%d / 5）" % test_samples
+	elif test_samples >= 5:
+		details += "\n五次测速结果：平均 %s / 最低 %s / 最高 %s" % [
+			str(roundi(float(stats.get("test_average_ms", -1.0)))) + " ms",
+			str(roundi(float(stats.get("test_min_ms", -1.0)))) + " ms",
+			str(roundi(float(stats.get("test_max_ms", -1.0)))) + " ms"
+		]
+	elif not network_test_notice.is_empty():
+		details += "\n" + network_test_notice
+	network_status_label.text = details
+	if is_instance_valid(network_test_button):
+		network_test_button.disabled = not connected or test_active or bool(stats.get("test_pending", false))
+		if test_active:
+			network_test_button.text = "测速中：%d / 5" % test_samples
+		elif test_failed:
+			network_test_button.text = "测速超时，点击重试"
+		else:
+			network_test_button.text = "重新测速（5 次）" if test_samples >= 5 else "开始延迟测速（5 次）"
+
 
 func _build_minimap_hud() -> void:
 	var hud := get_node_or_null("HUD") as CanvasLayer
@@ -871,6 +1153,7 @@ func _build_world_map_hud() -> void:
 	hud.add_child(hell_trial_panel)
 	hell_trial_panel.entry_ticket_received.connect(_on_hell_trial_entry_ticket_received)
 	hell_trial_panel.return_to_fengdu_requested.connect(_on_hell_trial_return_requested)
+	hell_trial_panel.floor_progress_updated.connect(_on_hell_floor_progress_updated)
 	hell_trial_panel.set_current_floor(int(HHSession.world_snapshot.get("hell_floor", 0)))
 	_layout_hud()
 	_update_minimap_data()
@@ -1007,6 +1290,20 @@ func _render_hell_trial_hud(trial_data: Dictionary) -> void:
 			var hazard_phase := str(hazard_state.get("phase", "warning"))
 			var hazard_text := "预警中：离开中央刑道" if hazard_phase == "warning" else ("剪刃合拢：中央区域危险" if hazard_phase == "active" else "剪刃回收：可以通行")
 			hint += "\n断缘剪刃 · " + hazard_text + " · %.1f 秒" % float(hazard_state.get("remaining_seconds", 0.0))
+	elif floor_number == 5:
+		var steam_state: Dictionary = trial_data.get("hazard", {})
+		if not steam_state.is_empty():
+			var steam_phase := str(steam_state.get("phase", "warning"))
+			var vent_number := int(steam_state.get("vent_index", 0)) + 1
+			var steam_text := "第 %d 号喷口正在蓄压" % vent_number if steam_phase == "warning" else ("第 %d 号喷口高温喷发，立即远离" % vent_number if steam_phase == "active" else "蒸汽回落，可以通行")
+			hint += "\n蒸笼机关 · " + steam_text + " · %.1f 秒" % float(steam_state.get("remaining_seconds", 0.0))
+	elif floor_number == 7:
+		var blade_state: Dictionary = trial_data.get("hazard", {})
+		if not blade_state.is_empty():
+			var blade_phase := str(blade_state.get("phase", "warning"))
+			var blade_lane := int(blade_state.get("lane_index", 0)) + 1
+			var blade_text := "锁定第 %d 条刀线：立即撤离" % blade_lane if blade_phase == "warning" else ("飞刃横扫：刀线危险" if blade_phase == "active" else "飞刃回收：可以穿越")
+			hint += "\n刀山飞刃 · " + blade_text + " · %.1f 秒" % float(blade_state.get("remaining_seconds", 0.0))
 	hell_trial_hud_hint.text = hint
 	hell_trial_hud_hint.visible = not hint.is_empty()
 	var soul_rescue: Dictionary = trial_data.get("soul_rescue", {})
@@ -1128,6 +1425,11 @@ func _show_hell_trial_runtime_state(snapshot: Dictionary) -> void:
 	var trial_data: Dictionary = trial
 	_render_hell_trial_hud(trial_data)
 	var floor_number := int(trial_data.get("floor", snapshot.get("hell_floor", 0)))
+	var initial_hazard: Variant = trial_data.get("hazard", {})
+	if initial_hazard is Dictionary and not initial_hazard.is_empty():
+		var initial_hazard_event: Dictionary = initial_hazard.duplicate(true)
+		initial_hazard_event["floor"] = floor_number
+		_apply_hell_hazard_visual_event(initial_hazard_event)
 	var label := str(trial_data.get("label", ""))
 	var boss_phase := int(trial_data.get("boss_phase", 0))
 	if boss_phase > 0:
@@ -1136,6 +1438,101 @@ func _show_hell_trial_runtime_state(snapshot: Dictionary) -> void:
 		_show_notification("第 %02d 层 · 试炼已完成" % floor_number, 4.0)
 	elif not label.is_empty():
 		_show_notification("第 %02d 层 · 当前挑战：%s" % [floor_number, label], 4.0)
+
+
+func _on_hell_floor_progress_updated(progress: Dictionary, highest_unlocked_floor: int) -> void:
+	if str(HHSession.world_snapshot.get("world_id", "")) != "underworld_fengdu":
+		return
+	if not is_instance_valid(world_terrain_root):
+		return
+	var gallery := world_terrain_root.get_node_or_null(
+		"FengduEighteenHellsGateComplex/EighteenHellsSteleGallery"
+	)
+	if gallery == null:
+		return
+	for floor_number in range(1, 19):
+		var stele := gallery.get_node_or_null("HellFloorStele_%02d" % floor_number)
+		if stele == null:
+			continue
+		var record: Dictionary = progress.get(floor_number, {})
+		var state := str(record.get("status", "locked"))
+		var completed := state == "completed"
+		var unlocked := completed or state == "unlocked" or floor_number <= highest_unlocked_floor
+		var seal_label := stele.get_node_or_null("SteleSeal") as Label3D
+		if is_instance_valid(seal_label):
+			seal_label.text = "已通关" if completed else ("封印已解" if unlocked else "封印未解")
+			seal_label.modulate = Color("#e4c58f") if completed else (Color("#8ed0b5") if unlocked else Color("#837b91"))
+		var rune := stele.get_node_or_null("SteleSealRune") as MeshInstance3D
+		if is_instance_valid(rune):
+			var rune_material := StandardMaterial3D.new()
+			var tint := Color("#d7ad70") if completed else (Color("#72c6a2") if unlocked else Color("#6b596f"))
+			rune_material.albedo_color = tint
+			rune_material.emission_enabled = true
+			rune_material.emission = tint
+			rune_material.emission_energy_multiplier = 0.65 if unlocked else 0.12
+			rune.material_override = rune_material
+
+
+func _apply_hell_hazard_visual_event(event: Dictionary) -> void:
+	if not is_instance_valid(hell_floor_visual_root):
+		return
+	var floor_number := int(event.get("floor", 0))
+	if floor_number != 5 and floor_number != 7:
+		return
+	var footprints := hell_floor_visual_root.get_node_or_null("HellHazardZoneFootprints")
+	if footprints == null:
+		return
+	if is_instance_valid(hell_hazard_visual_tween):
+		hell_hazard_visual_tween.kill()
+		hell_hazard_visual_tween = null
+	var phase := str(event.get("phase", "warning"))
+	if floor_number == 5:
+		var vent_index := clampi(int(event.get("vent_index", 0)), 0, 2)
+		for index in range(3):
+			var marker := footprints.get_node_or_null("HazardTelegraph_%02d" % (index + 1)) as MeshInstance3D
+			if marker == null:
+				continue
+			var material := marker.material_override as StandardMaterial3D
+			if material == null:
+				continue
+			var selected := index == vent_index
+			material.emission = Color("#ff4c32") if selected and phase == "active" else (Color("#ffe08a") if selected else Color("#6e777b"))
+			material.emission_energy_multiplier = 1.5 if selected and phase == "active" else (0.9 if selected else 0.08)
+			var plume := footprints.get_node_or_null("SteamVentVisual_%02d" % (index + 1)) as MeshInstance3D
+			if plume != null:
+				plume.visible = selected and phase != "recovery"
+				plume.scale = Vector3.ONE
+				var plume_material := plume.material_override as StandardMaterial3D
+				if plume_material != null:
+					plume_material.emission_energy_multiplier = 1.25 if selected and phase == "active" else 0.35
+				if selected and phase == "active":
+					hell_hazard_visual_tween = create_tween()
+					hell_hazard_visual_tween.tween_property(plume, "scale", Vector3(1.35, 1.5, 1.35), maxf(0.15, float(event.get("remaining_seconds", 1.1))))
+		return
+	var lane_index := clampi(int(event.get("lane_index", 0)), 0, 2)
+	for index in range(3):
+		var marker := footprints.get_node_or_null("HazardTelegraph_%02d" % (index + 1)) as MeshInstance3D
+		if marker == null:
+			continue
+		var material := marker.material_override as StandardMaterial3D
+		if material == null:
+			continue
+		var selected := index == lane_index
+		material.emission = Color("#ff3d35") if selected and phase == "active" else (Color("#ffb34d") if selected else Color("#6e4b4b"))
+		material.emission_energy_multiplier = 1.35 if selected and phase == "active" else (0.8 if selected else 0.12)
+	var sweep := footprints.get_node_or_null("BladeSweepVisual") as MeshInstance3D
+	if sweep == null:
+		return
+	if phase == "recovery":
+		sweep.visible = false
+		return
+	var lane_x := float(event.get("lane_x", -9.0 + float(lane_index) * 9.0))
+	sweep.position = Vector3(lane_x, 2.2, -20.0)
+	sweep.visible = true
+	if phase == "active":
+		var remaining := maxf(0.15, float(event.get("remaining_seconds", 1.5)))
+		hell_hazard_visual_tween = create_tween()
+		hell_hazard_visual_tween.tween_property(sweep, "position:z", 20.0, remaining).set_trans(Tween.TRANS_LINEAR)
 
 
 func _open_hell_trial_panel() -> void:
@@ -1160,6 +1557,9 @@ func _on_hell_trial_return_requested() -> void:
 
 
 func _apply_world_instance_geometry(snapshot: Dictionary) -> void:
+	if is_instance_valid(hell_hazard_visual_tween):
+		hell_hazard_visual_tween.kill()
+		hell_hazard_visual_tween = null
 	var floor_number := int(snapshot.get("hell_floor", 0))
 	if floor_number > 0:
 		if is_instance_valid(world_terrain_root):
@@ -1244,7 +1644,7 @@ func _update_minimap_data() -> void:
 		return
 	if is_instance_valid(minimap_panel):
 		var viewport_width := get_viewport().get_visible_rect().size.x
-		minimap_panel.visible = hud_visible and viewport_width >= 520.0 and not (is_instance_valid(friend_panel) and friend_panel.visible)
+		minimap_panel.visible = hud_visible and viewport_width >= 520.0 and not network_status_panel_open and not (is_instance_valid(friend_panel) and friend_panel.visible)
 	if is_instance_valid(local_player):
 		minimap_view.set("player_position", local_player.global_position)
 		var facing_node := local_player.get_node_or_null("PlaceholderBody") as Node3D
@@ -1268,7 +1668,7 @@ func _update_minimap_data() -> void:
 		else:
 			world_map_mode_button.visible = true
 			world_map_city_button.visible = true
-		hell_trial_open_button.visible = str(HHSession.world_snapshot.get("world_id", "")) == "underworld_fengdu"
+		hell_trial_open_button.visible = _is_near_hell_outer_gate()
 		hell_trial_open_button.text = "地狱进度" if int(HHSession.world_snapshot.get("hell_floor", 0)) > 0 else "十八层地狱"
 		world_map_canvas.set("world_bounds", WorldMapCatalog.get_world_bounds(current_world_id))
 		world_map_canvas.set("region_data", WorldMapCatalog.get_regions(current_world_id))
@@ -1442,7 +1842,7 @@ func _build_combat_hud() -> void:
 	vitals_panel = PanelContainer.new()
 	vitals_panel.position = Vector2(18.0, -104.0)
 	vitals_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	vitals_panel.custom_minimum_size = Vector2(340.0, 226.0)
+	vitals_panel.custom_minimum_size = Vector2(286.0, 164.0)
 	var vitals_style := StyleBoxFlat.new()
 	vitals_style.bg_color = Color("#0a1420", 0.94)
 	vitals_style.border_color = Color("#6b5940")
@@ -1471,7 +1871,12 @@ func _build_combat_hud() -> void:
 	wallet_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wallet_label.add_theme_color_override("font_color", Color("#d8bd86"))
 	wallet_label.add_theme_font_size_override("font_size", 11)
-	status_header.add_child(wallet_label)
+	wallet_label.custom_minimum_size = Vector2(356.0, 22.0)
+	wallet_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	wallet_label.add_theme_font_size_override("font_size", 12)
+	compact_hud_content.add_child(wallet_label)
+	# Keep the requested order: world/region, cultivation, then wallet.
+	compact_hud_content.move_child(wallet_label, 1)
 	health_label = Label.new()
 	health_label.text = "生命  ·  等待服务端战斗状态"
 	health_label.add_theme_color_override("font_color", Color("#f0c4b8"))
@@ -1493,7 +1898,7 @@ func _build_combat_hud() -> void:
 	health_bar.add_theme_stylebox_override("fill", health_fill)
 	vitals_layout.add_child(health_bar)
 	mana_label = Label.new()
-	mana_label.text = "灵力  " + str(int(HHSession.world_snapshot.get("mana", 0))) + " / " + str(int(HHSession.world_snapshot.get("max_mana", 0)))
+	mana_label.text = ("鬼力  " if _map_world_id() == "underworld_fengdu" else "灵力  ") + str(int(HHSession.world_snapshot.get("mana", 0))) + " / " + str(int(HHSession.world_snapshot.get("max_mana", 0)))
 	mana_label.add_theme_color_override("font_color", Color("#a9d4f2"))
 	mana_label.add_theme_font_size_override("font_size", 12)
 	vitals_layout.add_child(mana_label)
@@ -1518,14 +1923,14 @@ func _build_combat_hud() -> void:
 	spell_hint.add_theme_font_size_override("font_size", 11)
 	vitals_layout.add_child(spell_hint)
 	var spell_grid := GridContainer.new()
-	spell_grid.columns = 4
+	spell_grid.columns = 8
 	spell_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spell_grid.add_theme_constant_override("h_separation", 6)
 	spell_grid.add_theme_constant_override("v_separation", 3)
 	vitals_layout.add_child(spell_grid)
 	for spell_id in ["fireball", "ice_bolt"]:
 		var cooldown_label := Label.new()
-		cooldown_label.text = "Q  幽冥磷火：就绪" if spell_id == "fireball" else "R  镇邪符：就绪"
+		cooldown_label.text = ("Q  五行鬼气：就绪" if _map_world_id() == "underworld_fengdu" else "Q  幽冥磷火：就绪") if spell_id == "fireball" else "R  镇邪符：就绪"
 		cooldown_label.add_theme_color_override("font_color", Color("#c4d2df"))
 		cooldown_label.add_theme_font_size_override("font_size", 10)
 		cooldown_label.clip_text = true
@@ -1578,6 +1983,92 @@ func _build_combat_hud() -> void:
 	purify_label.clip_text = true
 	spell_cooldown_labels["purify"] = purify_label
 	_add_spell_hotbar_slot(spell_grid, purify_label, Color("#9881c7"))
+	var empty_slot_label := Label.new()
+	empty_slot_label.text = "◇\n8\n空位"
+	empty_slot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	empty_slot_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	empty_slot_label.add_theme_font_size_override("font_size", 10)
+	empty_slot_label.add_theme_color_override("font_color", Color("#82909c"))
+	_add_spell_hotbar_slot(spell_grid, empty_slot_label, Color("#716b5e"))
+	# Move the existing server-backed spell slots into a dedicated bottom-center bar.
+	# Spell cooldown state and hotkey handlers remain shared with the combat system.
+	vitals_layout.remove_child(spell_hint)
+	spell_hint.queue_free()
+	vitals_layout.remove_child(spell_grid)
+	spell_hotbar_panel = PanelContainer.new()
+	spell_hotbar_panel.name = "SpellHotbarPanel"
+	spell_hotbar_panel.custom_minimum_size = Vector2(492.0, 76.0)
+	spell_hotbar_panel.z_index = 30
+	var hotbar_style := StyleBoxFlat.new()
+	hotbar_style.bg_color = Color("#09131d", 0.88)
+	hotbar_style.border_color = Color("#9b7947", 0.9)
+	hotbar_style.set_border_width_all(1)
+	hotbar_style.set_corner_radius_all(9)
+	hotbar_style.content_margin_left = 8.0
+	hotbar_style.content_margin_right = 8.0
+	hotbar_style.content_margin_top = 6.0
+	hotbar_style.content_margin_bottom = 6.0
+	spell_hotbar_panel.add_theme_stylebox_override("panel", hotbar_style)
+	hud.add_child(spell_hotbar_panel)
+	var hotbar_layout := VBoxContainer.new()
+	hotbar_layout.add_theme_constant_override("separation", 3)
+	spell_hotbar_panel.add_child(hotbar_layout)
+	var hotbar_title := Label.new()
+	hotbar_title.text = "神通 · 快捷施法"
+	hotbar_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hotbar_title.add_theme_color_override("font_color", Color("#d7b77c"))
+	hotbar_title.add_theme_font_size_override("font_size", 10)
+	hotbar_layout.add_child(hotbar_title)
+	spell_hotbar_grid = spell_grid
+	spell_hotbar_grid.add_theme_constant_override("h_separation", 4)
+	hotbar_layout.add_child(spell_hotbar_grid)
+	# Replace the old character-status card with two long combat resource bars.
+	combat_resource_panel = PanelContainer.new()
+	combat_resource_panel.name = "CombatResourceBars"
+	combat_resource_panel.z_index = 29
+	var resource_style := StyleBoxFlat.new()
+	resource_style.bg_color = Color("#09131d", 0.82)
+	resource_style.border_color = Color("#806744", 0.82)
+	resource_style.set_border_width_all(1)
+	resource_style.set_corner_radius_all(7)
+	resource_style.content_margin_left = 10.0
+	resource_style.content_margin_right = 10.0
+	resource_style.content_margin_top = 5.0
+	resource_style.content_margin_bottom = 5.0
+	combat_resource_panel.add_theme_stylebox_override("panel", resource_style)
+	hud.add_child(combat_resource_panel)
+	var resource_rows := HBoxContainer.new()
+	resource_rows.add_theme_constant_override("separation", 12)
+	combat_resource_panel.add_child(resource_rows)
+	var health_row := VBoxContainer.new()
+	health_row.add_theme_constant_override("separation", 3)
+	health_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	resource_rows.add_child(health_row)
+	vitals_layout.remove_child(health_label)
+	vitals_layout.remove_child(health_bar)
+	health_label.custom_minimum_size = Vector2(250.0, 16.0)
+	health_label.add_theme_font_size_override("font_size", 11)
+	health_label.add_theme_color_override("font_color", Color("#ff9999"))
+	health_row.add_child(health_label)
+	health_bar.custom_minimum_size = Vector2(250.0, 11.0)
+	health_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	health_row.add_child(health_bar)
+	_update_vitals(int(HHSession.world_snapshot.get("health", 0)), int(HHSession.world_snapshot.get("max_health", 0)))
+	var mana_row := VBoxContainer.new()
+	mana_row.add_theme_constant_override("separation", 3)
+	mana_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	resource_rows.add_child(mana_row)
+	vitals_layout.remove_child(mana_label)
+	vitals_layout.remove_child(mana_bar)
+	mana_label.custom_minimum_size = Vector2(250.0, 16.0)
+	mana_label.add_theme_font_size_override("font_size", 11)
+	mana_label.add_theme_color_override("font_color", Color("#91cfff"))
+	mana_row.add_child(mana_label)
+	mana_bar.custom_minimum_size = Vector2(250.0, 11.0)
+	mana_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mana_row.add_child(mana_bar)
+	_update_mana_vitals(int(HHSession.world_snapshot.get("mana", 0)), int(HHSession.world_snapshot.get("max_mana", 0)))
+	vitals_panel.visible = false
 	shield_status_label = Label.new()
 	shield_status_label.text = ""
 	shield_status_label.add_theme_color_override("font_color", Color("#9bc9ed"))
@@ -1686,7 +2177,7 @@ func _build_combat_hud() -> void:
 
 	revive_channel_panel = PanelContainer.new()
 	revive_channel_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	revive_channel_panel.position = Vector2(-190.0, 218.0)
+	revive_channel_panel.position = Vector2(-190.0, 304.0)
 	revive_channel_panel.custom_minimum_size = Vector2(380.0, 52.0)
 	revive_channel_panel.visible = false
 	_apply_panel_theme(revive_channel_panel)
@@ -1784,6 +2275,95 @@ func _build_combat_hud() -> void:
 	target_health_bar.add_theme_stylebox_override("fill", target_health_fill_style)
 	target_layout.add_child(target_health_bar)
 
+	boss_combat_panel = PanelContainer.new()
+	boss_combat_panel.anchor_left = 0.5
+	boss_combat_panel.anchor_right = 0.5
+	boss_combat_panel.anchor_top = 0.0
+	boss_combat_panel.anchor_bottom = 0.0
+	boss_combat_panel.offset_left = -260.0
+	boss_combat_panel.offset_right = 260.0
+	boss_combat_panel.offset_top = 212.0
+	boss_combat_panel.offset_bottom = 292.0
+	boss_combat_panel.custom_minimum_size = Vector2(520.0, 80.0)
+	boss_combat_panel.pivot_offset = Vector2(260.0, 40.0)
+	boss_combat_panel.visible = false
+	var boss_panel_style := StyleBoxFlat.new()
+	boss_panel_style.bg_color = Color("#160d12", 0.94)
+	boss_panel_style.border_color = Color("#a94d43")
+	boss_panel_style.set_border_width_all(2)
+	boss_panel_style.set_corner_radius_all(12)
+	boss_panel_style.content_margin_left = 14.0
+	boss_panel_style.content_margin_right = 14.0
+	boss_panel_style.content_margin_top = 8.0
+	boss_panel_style.content_margin_bottom = 8.0
+	boss_combat_panel.add_theme_stylebox_override("panel", boss_panel_style)
+	hud.add_child(boss_combat_panel)
+	var boss_layout := VBoxContainer.new()
+	boss_layout.add_theme_constant_override("separation", 4)
+	boss_combat_panel.add_child(boss_layout)
+	var boss_header := HBoxContainer.new()
+	boss_layout.add_child(boss_header)
+	boss_combat_name_label = Label.new()
+	boss_combat_name_label.add_theme_color_override("font_color", Color("#f2c8a2"))
+	boss_combat_name_label.add_theme_font_size_override("font_size", 15)
+	boss_combat_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	boss_header.add_child(boss_combat_name_label)
+	boss_combat_phase_label = Label.new()
+	boss_combat_phase_label.add_theme_color_override("font_color", Color("#e8a18b"))
+	boss_combat_phase_label.add_theme_font_size_override("font_size", 11)
+	boss_header.add_child(boss_combat_phase_label)
+	boss_combat_health_label = Label.new()
+	boss_combat_health_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boss_combat_health_label.add_theme_color_override("font_color", Color("#e7d6c7"))
+	boss_combat_health_label.add_theme_font_size_override("font_size", 10)
+	boss_layout.add_child(boss_combat_health_label)
+	boss_combat_health_bar = ProgressBar.new()
+	boss_combat_health_bar.custom_minimum_size = Vector2(488.0, 12.0)
+	boss_combat_health_bar.min_value = 0.0
+	boss_combat_health_bar.max_value = 1.0
+	boss_combat_health_bar.show_percentage = false
+	var boss_track := StyleBoxFlat.new()
+	boss_track.bg_color = Color("#2a1d22")
+	boss_track.set_corner_radius_all(6)
+	boss_combat_health_fill = StyleBoxFlat.new()
+	boss_combat_health_fill.bg_color = Color("#b94d48")
+	boss_combat_health_fill.set_corner_radius_all(6)
+	boss_combat_health_bar.add_theme_stylebox_override("background", boss_track)
+	boss_combat_health_bar.add_theme_stylebox_override("fill", boss_combat_health_fill)
+	boss_layout.add_child(boss_combat_health_bar)
+
+	boss_event_banner = PanelContainer.new()
+	boss_event_banner.name = "BossEventBanner"
+	boss_event_banner.anchor_left = 0.5
+	boss_event_banner.anchor_right = 0.5
+	boss_event_banner.anchor_top = 0.0
+	boss_event_banner.anchor_bottom = 0.0
+	boss_event_banner.offset_left = -230.0
+	boss_event_banner.offset_right = 230.0
+	boss_event_banner.offset_top = 112.0
+	boss_event_banner.offset_bottom = 176.0
+	boss_event_banner.pivot_offset = Vector2(230.0, 32.0)
+	boss_event_banner.visible = false
+	boss_event_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var event_banner_style := StyleBoxFlat.new()
+	event_banner_style.bg_color = Color("#100e16", 0.94)
+	event_banner_style.border_color = Color("#c65d55")
+	event_banner_style.set_border_width_all(2)
+	event_banner_style.set_corner_radius_all(10)
+	event_banner_style.content_margin_left = 16.0
+	event_banner_style.content_margin_right = 16.0
+	event_banner_style.content_margin_top = 8.0
+	event_banner_style.content_margin_bottom = 8.0
+	boss_event_banner.add_theme_stylebox_override("panel", event_banner_style)
+	boss_event_banner_label = Label.new()
+	boss_event_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boss_event_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	boss_event_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	boss_event_banner_label.add_theme_font_size_override("font_size", 15)
+	boss_event_banner_label.add_theme_color_override("font_color", Color("#f4dfc4"))
+	boss_event_banner.add_child(boss_event_banner_label)
+	hud.add_child(boss_event_banner)
+
 	combat_summary_toggle_button = Button.new()
 	combat_summary_toggle_button.text = "战斗详情  ▸"
 	combat_summary_toggle_button.custom_minimum_size = Vector2(112.0, 26.0)
@@ -1814,6 +2394,22 @@ func _build_combat_hud() -> void:
 	combat_summary_reset_button.pressed.connect(_reset_combat_summary)
 	combat_summary_reset_button.visible = false
 	vitals_layout.add_child(combat_summary_reset_button)
+	boss_combat_log_toggle_button = Button.new()
+	boss_combat_log_toggle_button.text = "首领战报  ▸"
+	boss_combat_log_toggle_button.custom_minimum_size = Vector2(112.0, 26.0)
+	boss_combat_log_toggle_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	boss_combat_log_toggle_button.add_theme_font_size_override("font_size", 11)
+	boss_combat_log_toggle_button.visible = false
+	boss_combat_log_toggle_button.pressed.connect(_toggle_boss_combat_log)
+	vitals_layout.add_child(boss_combat_log_toggle_button)
+	boss_combat_log_label = Label.new()
+	boss_combat_log_label.text = "暂无首领战报"
+	boss_combat_log_label.add_theme_color_override("font_color", Color("#d7c49b"))
+	boss_combat_log_label.add_theme_font_size_override("font_size", 10)
+	boss_combat_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	boss_combat_log_label.custom_minimum_size = Vector2(300.0, 48.0)
+	boss_combat_log_label.visible = false
+	vitals_layout.add_child(boss_combat_log_label)
 	_update_combat_summary()
 
 
@@ -1942,14 +2538,29 @@ func _update_vitals(current_health: int, max_health: int) -> void:
 	if max_health <= 0 or current_health < 0:
 		return
 	vitals_known = true
-	health_label.text = "生命  " + str(current_health) + " / " + str(max_health)
-	health_bar.max_value = max_health
-	health_bar.value = clampi(current_health, 0, max_health)
+	var health_percent := roundi(float(current_health) / float(max_health) * 100.0)
+	if is_instance_valid(health_label):
+		health_label.text = "生命  " + str(current_health) + " / " + str(max_health) + "  ·  " + str(health_percent) + "%"
+	if is_instance_valid(health_bar):
+		health_bar.max_value = max_health
+		health_bar.value = clampi(current_health, 0, max_health)
+
+func _update_mana_vitals(current_mana: int, max_mana: int) -> void:
+	var safe_max := maxi(1, max_mana)
+	var safe_current := clampi(current_mana, 0, safe_max)
+	var mana_percent := roundi(float(safe_current) / float(safe_max) * 100.0)
+	if is_instance_valid(mana_label):
+		mana_label.text = ("鬼力  " if _map_world_id() == "underworld_fengdu" else "灵力  ") + str(safe_current) + " / " + str(max_mana) + "  ·  " + str(mana_percent) + "%"
+	if is_instance_valid(local_player) and local_player.has_method("set_ghost_qi") and _map_world_id() == "underworld_fengdu":
+		local_player.call("set_ghost_qi", safe_current, safe_max)
+	if is_instance_valid(mana_bar):
+		mana_bar.max_value = safe_max
+		mana_bar.value = safe_current
 
 func _toggle_details_panel() -> void:
 	details_visible = not details_visible
 	$HUD/Panel.visible = hud_visible and details_visible
-	details_toggle_button.text = "收起角色面板" if details_visible else "角色 · 修炼"
+	details_toggle_button.text = "🧘\n修炼"
 
 func _toggle_hud_visibility() -> void:
 	hud_visible = not hud_visible
@@ -1960,6 +2571,10 @@ func _toggle_hud_visibility() -> void:
 		chat_panel.visible = hud_visible
 	if is_instance_valid(details_toggle_button):
 		details_toggle_button.visible = hud_visible
+	if is_instance_valid(inventory_button):
+		inventory_button.visible = hud_visible
+	if is_instance_valid(party_button):
+		party_button.visible = hud_visible
 	if is_instance_valid(soul_choice_button):
 		soul_choice_button.visible = hud_visible and soul_essence_profile.get("pending_rare_choices", []).size() > 0
 	if is_instance_valid(target_info_panel):
@@ -1988,6 +2603,7 @@ func _toggle_hud_visibility() -> void:
 	if is_instance_valid(hud_toggle_button):
 		hud_toggle_button.text = "隐藏界面  F1"
 	_layout_hud()
+	_update_target_info()
 
 func _confirm_leave_world() -> void:
 	if leaving_world or not is_instance_valid(leave_world_dialog):
@@ -2031,7 +2647,7 @@ func _finish_leave_world_to_lobby() -> void:
 		network.queue_free()
 	HHSession.world_network = null
 	HHSession.world_snapshot = {}
-	var error := get_tree().change_scene_to_file("res://scenes/Startup.tscn")
+	var error := get_tree().change_scene_to_file("res://scenes/startup/Startup.tscn")
 	if error != OK:
 		leaving_world = false
 		leave_transition_started = false
@@ -2219,24 +2835,17 @@ func _update_compact_hud(progression: Dictionary = {}) -> void:
 	var snapshot: Dictionary = HHSession.world_snapshot
 	var world_id := str(snapshot.get("world_id", ""))
 	var world_name := _world_display_name(world_id)
-	var character_name := str(snapshot.get("name", "初入洪荒"))
-	var system_name := str(progression.get("system_name", "修炼信息加载中"))
-	var realm_name := str(progression.get("realm_name", ""))
-	var stage_name := str(progression.get("realm_stage_name", ""))
 	var cultivation := int(progression.get("cultivation", 0))
 	var region_name := current_region_name if not current_region_name.is_empty() else "区域载入中"
-	var mana_text := "灵力 %d / %d" % [int(snapshot.get("mana", 0)), int(snapshot.get("max_mana", 0))]
-	var realm_text := (system_name + " · " + realm_name + stage_name).strip_edges()
 	var lines := [
 		world_name + "  ·  " + region_name,
-		character_name + "  |  " + realm_text,
-		"修为 " + str(cultivation) + "    " + mana_text
+		"修为  " + str(cultivation)
 	]
 	if world_id == "underworld_fengdu":
 		# Soul-growth counters remain available in the detailed cultivation panel.
 		# Keep the identity card compact; detailed soul growth belongs in the cultivation panel.
-		compact_hud_panel.custom_minimum_size = Vector2(380.0, 96.0)
-		compact_hud_label.custom_minimum_size = Vector2(356.0, 76.0)
+		compact_hud_panel.custom_minimum_size = Vector2(380.0, 104.0)
+		compact_hud_label.custom_minimum_size = Vector2(356.0, 56.0)
 		compact_hud_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		compact_hud_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		compact_hud_label.clip_text = true
@@ -2247,8 +2856,8 @@ func _update_compact_hud(progression: Dictionary = {}) -> void:
 			if not pending_choices.is_empty():
 				soul_choice_button.text = "分配无相灵魄 · " + str(pending_choices.size())
 	else:
-		compact_hud_panel.custom_minimum_size = Vector2(360.0, 96.0)
-		compact_hud_label.custom_minimum_size = Vector2(336.0, 76.0)
+		compact_hud_panel.custom_minimum_size = Vector2(360.0, 104.0)
+		compact_hud_label.custom_minimum_size = Vector2(336.0, 56.0)
 		compact_hud_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		compact_hud_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		compact_hud_label.clip_text = true
@@ -2267,7 +2876,8 @@ func _apply_world_player_form() -> void:
 		return
 	var is_underworld := str(HHSession.world_snapshot.get("world_id", "")) == "underworld_fengdu"
 	if is_underworld:
-		var affinities: Dictionary = soul_essence_profile.get("affinity_counts", {})
+		var affinities: Dictionary = soul_essence_profile.get("affinity_counts", {}).duplicate(true)
+		affinities["five_elements"] = _five_element_affinities_from_profile(soul_essence_profile)
 		local_player.set_soul_form(true,
 			int(soul_essence_profile.get("form_stage", 1)),
 			float(soul_essence_profile.get("visual_scale", 0.35)),
@@ -2279,6 +2889,73 @@ func _apply_world_player_form() -> void:
 	if is_instance_valid(soul_choice_button):
 		var pending: Array = soul_essence_profile.get("pending_rare_choices", [])
 		soul_choice_button.visible = hud_visible and pending.size() > 0
+
+func _play_underworld_arrival_visual() -> void:
+	if underworld_arrival_visual_played or not is_instance_valid(local_player) or _map_world_id() != "underworld_fengdu":
+		return
+	var snapshot: Dictionary = HHSession.world_snapshot
+	var arrival_hint := str(snapshot.get("arrival_site", snapshot.get("spawn_type", snapshot.get("spawn_reason", "")))).to_lower()
+	var arrival_type := ""
+	if arrival_hint.contains("altar") or arrival_hint.contains("respawn") or arrival_hint.contains("return"):
+		arrival_type = "return_altar"
+	elif arrival_hint.contains("pool") or arrival_hint.contains("birth") or arrival_hint.contains("initial"):
+		arrival_type = "soul_pool"
+	else:
+		var player_xz := Vector2(local_player.global_position.x, local_player.global_position.z)
+		var pool_distance := player_xz.distance_to(Vector2(48.0, 68.0))
+		var altar_distance := player_xz.distance_to(Vector2(-44.0, -55.0))
+		if bool(snapshot.get("preview_mode", false)):
+			arrival_type = "soul_pool"
+		elif altar_distance <= 18.0:
+			arrival_type = "return_altar"
+		elif pool_distance <= 18.0:
+			arrival_type = "soul_pool"
+	if arrival_type.is_empty():
+		return
+	underworld_arrival_visual_played = true
+	if local_player.has_method("play_soul_arrival_animation"):
+		local_player.call("play_soul_arrival_animation", arrival_type)
+
+
+func _five_element_affinities_from_profile(profile: Dictionary) -> Dictionary:
+	# Bridge existing character attributes into a five-element presentation.
+	# The mapping is presentation-only and does not alter combat/stat formulas.
+	var result := {"metal": 0, "wood": 0, "water": 0, "fire": 0, "earth": 0}
+	var attribute_to_element := {
+		"strength": "metal",
+		"agility": "wood",
+		"spirit": "water",
+		"vitality": "fire",
+		"constitution": "earth"
+	}
+	var current_attributes: Dictionary = profile.get("character_attributes", {})
+	if not current_attributes.is_empty():
+		for attribute in attribute_to_element.keys():
+			var element := str(attribute_to_element[attribute])
+			result[element] = int(current_attributes.get(attribute, 0))
+		return result
+	for progress_variant in profile.get("attribute_progress", []):
+		if not (progress_variant is Dictionary):
+			continue
+		var progress: Dictionary = progress_variant
+		var attribute := str(progress.get("attribute", ""))
+		var element := str(attribute_to_element.get(attribute, ""))
+		if not element.is_empty():
+			result[element] = int(progress.get("attribute_value", progress.get("applied_points", 0)))
+	return result
+
+
+func _five_element_affinities_from_birth(birth: Dictionary) -> Dictionary:
+	# Fallback for older WorldServer builds that do not yet broadcast current
+	# elemental affinities with the player entity snapshot.
+	return {
+		"metal": int(birth.get("initial_strength", 0)) + int(birth.get("applied_strength", 0)),
+		"wood": int(birth.get("initial_agility", 0)) + int(birth.get("applied_agility", 0)),
+		"water": int(birth.get("initial_spirit", 0)) + int(birth.get("applied_spirit", 0)),
+		"fire": int(birth.get("initial_vitality", 0)) + int(birth.get("applied_vitality", 0)),
+		"earth": int(birth.get("initial_constitution", 0)) + int(birth.get("applied_constitution", 0))
+	}
+
 
 func _request_soul_essence() -> void:
 	if soul_essence_http == null or HHSession.access_token.is_empty() or soul_essence_request_busy:
@@ -2309,7 +2986,10 @@ func _on_soul_essence_request_completed(result: int, response_code: int, _header
 		if previous_variant is Dictionary:
 			var previous_item: Dictionary = previous_variant
 			previous_attribute_points[str(previous_item.get("attribute", ""))] = int(previous_item.get("awarded_points", 0))
+	var current_character_attributes: Dictionary = soul_essence_profile.get("character_attributes", {})
 	soul_essence_profile = parsed
+	if not current_character_attributes.is_empty():
+		soul_essence_profile["character_attributes"] = current_character_attributes
 	var growth_notifications: Array[String] = []
 	var current_mutation_count := int(soul_essence_profile.get("mutation_count", 0))
 	if had_previous_essence_profile and current_mutation_count > previous_mutation_count:
@@ -2407,17 +3087,20 @@ func _on_entities_updated(entities: Array) -> void:
 		var target := Vector3(float(entity.get("x", 0.0)), float(entity.get("y", 0.0)), float(entity.get("z", 0.0)))
 		if character_id == own_id:
 			local_target_position = target
+			if entity.has("health"):
+				HHSession.world_snapshot["health"] = int(entity.get("health", 0))
+			if entity.has("max_health"):
+				HHSession.world_snapshot["max_health"] = int(entity.get("max_health", 0))
+			if entity.has("health") and entity.has("max_health"):
+				_update_vitals(int(entity.get("health", 0)), int(entity.get("max_health", 0)))
 			if entity.has("mana"):
 				HHSession.world_snapshot["mana"] = int(entity.get("mana", 0))
 			if entity.has("max_mana"):
 				HHSession.world_snapshot["max_mana"] = int(entity.get("max_mana", 0))
-			if is_instance_valid(mana_label):
-				var mana_now := int(HHSession.world_snapshot.get("mana", 0))
-				var mana_max := int(HHSession.world_snapshot.get("max_mana", 0))
-				mana_label.text = "灵力  " + str(mana_now) + " / " + str(mana_max)
-				if is_instance_valid(mana_bar):
-					mana_bar.max_value = maxf(1.0, float(mana_max))
-					mana_bar.value = clampf(float(mana_now), 0.0, mana_bar.max_value)
+			var mana_now := int(HHSession.world_snapshot.get("mana", 0))
+			var mana_max := int(HHSession.world_snapshot.get("max_mana", 0))
+			_update_mana_vitals(mana_now, mana_max)
+			_update_compact_hud()
 			continue
 		seen[character_id] = true
 		_upsert_remote_player(entity)
@@ -2439,10 +3122,7 @@ func _on_entities_updated(entities: Array) -> void:
 		_render_party_members()
 	for character_id in remote_players.keys():
 		if not seen.has(character_id):
-			remote_players[character_id].queue_free()
-			remote_players.erase(character_id)
-			remote_targets.erase(character_id)
-			remote_yaws.erase(character_id)
+			_remove_remote_player(str(character_id))
 	for monster_id in monsters.keys():
 		if not seen_monsters.has(monster_id):
 			var missing_monster := monsters[monster_id] as Node3D
@@ -2451,6 +3131,7 @@ func _on_entities_updated(entities: Array) -> void:
 				missing_monster.set_meta("pending_corpse_cleanup", true)
 				monster_targets.erase(monster_id)
 				monster_entities.erase(monster_id)
+				monster_attack_event_states.erase(monster_id)
 				if monster_id == selected_monster_id:
 					_clear_monster_target()
 				continue
@@ -2459,6 +3140,7 @@ func _on_entities_updated(entities: Array) -> void:
 			monsters.erase(monster_id)
 			monster_targets.erase(monster_id)
 			monster_entities.erase(monster_id)
+			monster_attack_event_states.erase(monster_id)
 			if monster_id == selected_monster_id:
 				_clear_monster_target()
 	for drop_id in drops.keys():
@@ -2476,8 +3158,11 @@ func _upsert_remote_player(entity: Dictionary) -> void:
 	var character_id := str(entity.get("character_id", ""))
 	if character_id.is_empty() or character_id == str(HHSession.world_snapshot.get("character_id", "")):
 		return
-	if not remote_players.has(character_id):
-		remote_players[character_id] = _create_remote_player(str(entity.get("name", "修士")))
+	var remote: Variant = remote_players.get(character_id)
+	if not (remote is Node3D) or not is_instance_valid(remote):
+		_remove_remote_player(character_id)
+		remote = _create_remote_player(str(entity.get("name", "修士")))
+		remote_players[character_id] = remote
 	remote_targets[character_id] = Vector3(
 		float(entity.get("x", 0.0)),
 		float(entity.get("y", 0.0)),
@@ -2485,10 +3170,19 @@ func _upsert_remote_player(entity: Dictionary) -> void:
 	)
 	remote_yaws[character_id] = float(entity.get("yaw", 0.0))
 	var birth_data: Variant = entity.get("birth_inheritance", {})
-	_apply_remote_birth_visuals(remote_players[character_id], birth_data if birth_data is Dictionary else {})
+	_apply_remote_birth_visuals(remote, birth_data if birth_data is Dictionary else {})
 	var equipment_data: Variant = entity.get("equipment", [])
-	_apply_remote_equipment_visuals(remote_players[character_id], equipment_data if equipment_data is Array else [])
-	_set_player_poison_visual(remote_players[character_id], bool(entity.get("poisoned", false)))
+	_apply_remote_equipment_visuals(remote, equipment_data if equipment_data is Array else [])
+	if bool(remote.get_meta("is_underworld", false)):
+		var soul_controller: Node = remote.get_node_or_null("RemoteSoulVisualController")
+		if is_instance_valid(soul_controller):
+			var elemental_data: Variant = entity.get("five_element_affinities", {})
+			if not (elemental_data is Dictionary) or elemental_data.is_empty():
+				elemental_data = _five_element_affinities_from_birth(birth_data if birth_data is Dictionary else {})
+			soul_controller.call("set_element_affinities", {"five_elements": elemental_data})
+			soul_controller.call("set_ghost_qi", int(entity.get("mana", 1)), int(entity.get("max_mana", 1)))
+	_set_player_poison_visual(remote, bool(entity.get("poisoned", false)))
+
 
 func _apply_remote_equipment_visuals(remote: Node3D, items: Array) -> void:
 	if not is_instance_valid(remote) or bool(remote.get_meta("is_underworld", false)):
@@ -2606,6 +3300,36 @@ func _upsert_monster(entity: Dictionary) -> void:
 	_set_monster_freeze_visual(monster_node, bool(entity.get("frozen", false)))
 	var merged_entity := entity.duplicate(true)
 	var previous_entity: Dictionary = monster_entities.get(monster_id, {})
+	if str(HHSession.world_snapshot.get("world_id", "")) == "underworld_fengdu":
+		var spawn_audit := WorldSpawnPolicy.audit_monster_position(
+			monster_targets[monster_id],
+			str(merged_entity.get("name", "野兽")),
+			int(merged_entity.get("level", 1))
+		)
+		merged_entity["client_spawn_region"] = str(spawn_audit.get("region_name", "未知区域"))
+		merged_entity["client_spawn_region_id"] = str(spawn_audit.get("region_id", ""))
+		merged_entity["client_spawn_violation"] = bool(spawn_audit.get("spawn_violation", false))
+		merged_entity["client_level_mismatch"] = bool(spawn_audit.get("level_mismatch", false))
+		merged_entity["client_family_match"] = bool(spawn_audit.get("family_match", false))
+		var ecology_audit := FengduMonsterEcologyCatalog.audit_level_tier(
+			str(spawn_audit.get("region_id", "")),
+			int(merged_entity.get("level", 1))
+		)
+		merged_entity["client_ecology_tier_matched"] = bool(ecology_audit.get("matched", false))
+		merged_entity["client_ecology_tier_label"] = str(ecology_audit.get("tier_label", ""))
+		merged_entity["client_ecology_template_name"] = str(ecology_audit.get("template_name", ""))
+		merged_entity["client_ecology_tier_id"] = str(ecology_audit.get("tier_id", ""))
+		if bool(spawn_audit.get("spawn_violation", false)) and not bool(monster_node.get_meta("spawn_violation_logged", false)):
+			monster_node.set_meta("spawn_violation_logged", true)
+			push_warning("[SpawnAudit] 怪物出现在酆都城内安全区：%s id=%s pos=%s" % [
+				str(merged_entity.get("name", "野兽")), monster_id, str(monster_targets[monster_id])
+			])
+		elif bool(spawn_audit.get("level_mismatch", false)) and not bool(monster_node.get_meta("level_mismatch_logged", false)):
+			monster_node.set_meta("level_mismatch_logged", true)
+			push_warning("[SpawnAudit] 怪物等级与所在区域建议等级不符：%s Lv.%d · %s" % [
+				str(merged_entity.get("name", "野兽")), int(merged_entity.get("level", 1)),
+				str(spawn_audit.get("region_name", "未知区域"))
+			])
 	if bool(merged_entity.get("death_pending", false)) or int(merged_entity.get("health", 1)) <= 0:
 		# A monster life ending invalidates its old aggro marker. Runtime IDs can
 		# survive respawns, so never carry the previous life target into the next one.
@@ -2617,12 +3341,43 @@ func _upsert_monster(entity: Dictionary) -> void:
 		for transient_key in ["aggro_target_character_id", "aggro_target_name"]:
 			if not merged_entity.has(transient_key) and previous_entity.has(transient_key):
 				merged_entity[transient_key] = previous_entity[transient_key]
+	var authoritative_rank := _resolve_authoritative_monster_rank(merged_entity)
+	merged_entity["client_authoritative_rank"] = authoritative_rank
 	monster_entities[monster_id] = merged_entity
+	monster_node.set_meta("authoritative_rank", authoritative_rank)
+	var boss_theme := BossCombatPresentation.get_theme_profile(merged_entity)
+	monster_node.set_meta("boss_theme_accent", boss_theme.get("accent", Color("#c65d55")))
+	UnderworldVisualFactory.apply_authoritative_rank(monster_node, authoritative_rank)
+	_ensure_boss_arena_visual(monster_node, merged_entity, authoritative_rank)
 	if bool(merged_entity.get("death_pending", false)) or int(merged_entity.get("health", 1)) <= 0:
 		_begin_monster_death_visual(monster_node)
 	if monster_id == selected_monster_id:
 		_update_target_info()
 	_refresh_monster_nameplate(monster_id)
+
+
+func _ensure_boss_arena_visual(monster: Node3D, entity: Dictionary, rank: String) -> void:
+	if not is_instance_valid(monster):
+		return
+	var existing := monster.get_node_or_null("BossArenaAura") as Node3D
+	if rank != "boss":
+		if is_instance_valid(existing):
+			monster.remove_child(existing)
+			existing.free()
+		return
+	var theme := BossCombatPresentation.get_theme_profile(entity)
+	var theme_id := str(theme.get("id", "neutral"))
+	var alive := not bool(entity.get("death_pending", false)) and int(entity.get("health", 1)) > 0
+	if is_instance_valid(existing) and str(existing.get_meta("theme_id", "")) == theme_id:
+		existing.visible = alive
+		return
+	if is_instance_valid(existing):
+		monster.remove_child(existing)
+		existing.free()
+	var aura := BossArenaVisualBuilder.build(theme)
+	aura.visible = alive
+	monster.add_child(aura)
+
 
 func _begin_monster_death_visual(monster: Node3D) -> void:
 	if not is_instance_valid(monster) or bool(monster.get_meta("defeated_visual", false)):
@@ -2630,12 +3385,52 @@ func _begin_monster_death_visual(monster: Node3D) -> void:
 	monster.set_meta("burn_visual_remaining", 0.0)
 	_set_monster_burn_visual(monster, false)
 	_set_monster_freeze_visual(monster, false)
-	monster.set_meta("death_reaction_time", 1.15)
+	var rank := str(monster.get_meta("authoritative_rank", "normal"))
+	var rank_profile := MonsterAnimationDriver.get_rank_profile(rank)
+	var death_duration := float(rank_profile.get("death_duration", 1.15))
+	monster.set_meta("death_reaction_duration", death_duration)
+	monster.set_meta("death_reaction_time", death_duration)
 	monster.set_meta("defeated_visual", true)
+	var arena_aura := monster.get_node_or_null("BossArenaAura") as Node3D
+	if is_instance_valid(arena_aura):
+		BossArenaVisualBuilder.play_collapse(arena_aura, 0.62)
 	_play_model_animation_action(monster, "death")
+	if rank == "boss" or rank == "elite":
+		_spawn_rank_defeat_visual(monster, rank)
 	var nameplate := monster.get_node_or_null("Nameplate") as Label3D
 	if is_instance_valid(nameplate):
 		nameplate.visible = false
+
+func _spawn_rank_defeat_visual(monster: Node3D, rank: String) -> void:
+	if not is_instance_valid(monster):
+		return
+	var burst := MeshInstance3D.new()
+	burst.name = "RankDefeatBurst"
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = 0.68 if rank == "boss" else 0.48
+	mesh.outer_radius = 0.84 if rank == "boss" else 0.60
+	mesh.rings = 36
+	mesh.ring_segments = 10
+	burst.mesh = mesh
+	var material := StandardMaterial3D.new()
+	var tint: Color = monster.get_meta("boss_theme_accent", Color("#ff604e")) if rank == "boss" else Color("#f4c65e")
+	material.albedo_color = Color(tint.r, tint.g, tint.b, 0.78)
+	material.emission_enabled = true
+	material.emission = tint
+	material.emission_energy_multiplier = 3.8 if rank == "boss" else 2.4
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	burst.material_override = material
+	add_child(burst)
+	burst.global_position = monster.global_position + Vector3.UP * 0.16
+	burst.scale = Vector3.ONE * 0.35
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(burst, "scale", Vector3.ONE * (3.8 if rank == "boss" else 2.5), 0.72 if rank == "boss" else 0.52)
+	tween.tween_property(material, "albedo_color:a", 0.0, 0.72 if rank == "boss" else 0.52)
+	tween.tween_property(material, "emission_energy_multiplier", 0.0, 0.72 if rank == "boss" else 0.52)
+	tween.chain().tween_callback(Callable(burst, "queue_free"))
+
 
 func _play_model_animation_action(entity_root: Node, action_name: String) -> void:
 	if not is_instance_valid(entity_root):
@@ -2643,6 +3438,10 @@ func _play_model_animation_action(entity_root: Node, action_name: String) -> voi
 	var controller := entity_root.find_child("ModelAnimationController", true, false)
 	if controller != null and controller.has_method("play_action"):
 		controller.call("play_action", action_name)
+
+
+func _resolve_authoritative_monster_rank(entity: Dictionary) -> String:
+	return UnderworldVisualFactory.resolve_authoritative_rank(entity)
 
 
 func _refresh_monster_nameplate(monster_id: String) -> void:
@@ -2659,6 +3458,11 @@ func _refresh_monster_nameplate(monster_id: String) -> void:
 	var aggro_target_id := str(entity.get("aggro_target_character_id", ""))
 	var aggro_target_name := str(entity.get("aggro_target_name", ""))
 	var base_color: Color = monster_node.get_meta("base_nameplate_color", Color("#ffd0a8"))
+	var authoritative_rank := str(entity.get("client_authoritative_rank", "normal"))
+	if authoritative_rank == "boss":
+		base_text += "\n★ 首领"
+	elif authoritative_rank == "elite":
+		base_text += "\n◆ 精英"
 	if not aggro_target_id.is_empty():
 		var local_id := str(HHSession.world_snapshot.get("character_id", ""))
 		if aggro_target_id == local_id:
@@ -2668,11 +3472,36 @@ func _refresh_monster_nameplate(monster_id: String) -> void:
 			base_text += "\n目标：" + (aggro_target_name if not aggro_target_name.is_empty() else "队友")
 			nameplate.modulate = Color("#ffc36b")
 	else:
-		nameplate.modulate = Color("#f2d28a") if monster_id == selected_monster_id else base_color
+		if monster_id == selected_monster_id:
+			nameplate.modulate = Color("#f2d28a")
+		elif authoritative_rank == "boss":
+			nameplate.modulate = Color("#ff6a58")
+		elif authoritative_rank == "elite":
+			nameplate.modulate = Color("#e6b85c")
+		else:
+			nameplate.modulate = base_color
 	if monster_id == selected_monster_id:
 		base_text += "\n◆ 当前锁定目标"
 	if str(party_data.get("focus_target_entity_id", "")) == monster_id:
 		base_text += "\n⚑ 队伍集火目标"
+	var spawn_region := str(entity.get("client_spawn_region", ""))
+	if not spawn_region.is_empty():
+		base_text += "\n区域：" + spawn_region
+	if bool(entity.get("client_ecology_tier_matched", false)):
+		var ecology_label := str(entity.get("client_ecology_tier_label", ""))
+		var template_name := str(entity.get("client_ecology_template_name", ""))
+		base_text += "\n生态参考：" + ecology_label
+		if not template_name.is_empty():
+			base_text += " · " + template_name
+	else:
+		if not str(entity.get("client_spawn_region_id", "")).is_empty():
+			base_text += "\n生态参考：未匹配模板等级段"
+	if bool(entity.get("client_spawn_violation", false)):
+		base_text += "\n⚠ 城内异常刷新（需修正服务端刷怪点）"
+	elif bool(entity.get("client_level_mismatch", false)):
+		base_text += "\n⚠ 等级与区域不匹配"
+	elif not bool(entity.get("client_family_match", true)):
+		base_text += "\n⚠ 怪物族群待核对"
 	nameplate.text = base_text
 
 func _refresh_party_focus_visual() -> void:
@@ -2730,6 +3559,28 @@ func _create_monster(monster_name: String, monster_level: int) -> Node3D:
 	telegraph.position.y = 0.075
 	telegraph.visible = false
 	visual_root.add_child(telegraph)
+	var elite_charge := Node3D.new()
+	elite_charge.name = "EliteChargeTelegraph"
+	elite_charge.position.y = 0.22
+	elite_charge.visible = false
+	var charge_ring := MeshInstance3D.new()
+	charge_ring.name = "OuterRing"
+	var charge_mesh := TorusMesh.new()
+	charge_mesh.inner_radius = 0.72
+	charge_mesh.outer_radius = 0.82
+	charge_mesh.rings = 28
+	charge_mesh.ring_segments = 8
+	charge_ring.mesh = charge_mesh
+	var charge_material := StandardMaterial3D.new()
+	charge_material.albedo_color = Color("#ffd46b", 0.55)
+	charge_material.emission_enabled = true
+	charge_material.emission = Color("#ffc247")
+	charge_material.emission_energy_multiplier = 1.5
+	charge_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	charge_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	charge_ring.material_override = charge_material
+	elite_charge.add_child(charge_ring)
+	visual_root.add_child(elite_charge)
 	var slow_ring := MeshInstance3D.new()
 	slow_ring.name = "SlowStatusRing"
 	var slow_ring_mesh := TorusMesh.new()
@@ -2756,6 +3607,7 @@ func _create_monster(monster_name: String, monster_level: int) -> Node3D:
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.modulate = Color("#ff9b55") if is_war_god else (Color("#b9d9ff") if is_wraith else Color("#ffd0a8"))
 	visual_root.set_meta("base_nameplate_color", label.modulate)
+	visual_root.set_meta("base_nameplate_y", label.position.y)
 	visual_root.add_child(label)
 	visual_root.set_meta("base_visual_scale", visual_root.scale)
 	visual_root.set_meta("death_reaction_time", 0.0)
@@ -2784,7 +3636,7 @@ func _upsert_projectile(entity: Dictionary) -> void:
 	var is_new := not projectiles.has(projectile_id)
 	if is_new:
 		if projectile_type == "nether_phosphor":
-			projectiles[projectile_id] = _create_fireball_projectile()
+			projectiles[projectile_id] = _create_fireball_projectile(_resolve_soul_projectile_color(entity))
 		elif projectile_type == "suppressing_talisman":
 			projectiles[projectile_id] = _create_ice_bolt_projectile()
 		else:
@@ -2798,7 +3650,46 @@ func _upsert_projectile(entity: Dictionary) -> void:
 		if direction.length_squared() > 0.001:
 			projectile_node.look_at(projectile_node.global_position + direction, Vector3.UP)
 
-func _create_fireball_projectile() -> Node3D:
+func _resolve_soul_projectile_color(entity: Dictionary) -> Color:
+	var owner_id := str(entity.get("owner_character_id", entity.get("caster_character_id", entity.get("source_character_id", entity.get("attacker_character_id", entity.get("character_id", ""))))))
+	if owner_id == str(HHSession.world_snapshot.get("character_id", "")):
+		var local_controller: Node = null
+		if is_instance_valid(local_player):
+			local_controller = local_player.get_node_or_null("SoulFormVisualController")
+		if is_instance_valid(local_controller) and local_controller.has_method("get_element_color"):
+			return local_controller.call("get_element_color")
+	if not owner_id.is_empty() and remote_players.has(owner_id):
+		var remote := remote_players[owner_id] as Node3D
+		var remote_controller := remote.get_node_or_null("RemoteSoulVisualController") if is_instance_valid(remote) else null
+		if is_instance_valid(remote_controller) and remote_controller.has_method("get_element_color"):
+			return remote_controller.call("get_element_color")
+	var affinity_variant: Variant = entity.get("five_element_affinities", {})
+	if affinity_variant is Dictionary and not affinity_variant.is_empty():
+		var affinity: Dictionary = affinity_variant
+		var palette := {
+			"metal": Color("#f0d27a"),
+			"wood": Color("#65d68b"),
+			"water": Color("#64c9ee"),
+			"fire": Color("#f07862"),
+			"earth": Color("#c9a36e")
+		}
+		var best_color: Color = palette["water"]
+		var best_value := 0
+		for key in palette.keys():
+			var value := int(affinity.get(key, 0))
+			if value > best_value:
+				best_value = value
+				best_color = palette[key]
+		return best_color
+	# Older snapshots may omit the caster id. Use the one-shot color captured
+	# when this client sent its own cast; otherwise keep a neutral spectral tint.
+	if pending_soul_projectile_color_valid:
+		pending_soul_projectile_color_valid = false
+		return pending_soul_projectile_color
+	return Color("#9a79d0")
+
+
+func _create_fireball_projectile(tint: Color = Color("#9a79d0")) -> Node3D:
 	var root := Node3D.new()
 	root.name = "AuthoritativeNetherPhosphor"
 	var core := MeshInstance3D.new()
@@ -2809,9 +3700,9 @@ func _create_fireball_projectile() -> Node3D:
 	sphere.rings = 8
 	core.mesh = sphere
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("#b6a0d8")
+	material.albedo_color = tint.lightened(0.32)
 	material.emission_enabled = true
-	material.emission = Color("#8e55d6")
+	material.emission = tint
 	material.emission_energy_multiplier = 2.8
 	material.roughness = 0.3
 	core.material_override = material
@@ -2824,9 +3715,9 @@ func _create_fireball_projectile() -> Node3D:
 	glow_mesh.rings = 5
 	glow.mesh = glow_mesh
 	var glow_material := StandardMaterial3D.new()
-	glow_material.albedo_color = Color(0.48, 0.28, 0.82, 0.24)
+	glow_material.albedo_color = Color(tint.r, tint.g, tint.b, 0.24)
 	glow_material.emission_enabled = true
-	glow_material.emission = Color("#7143b8")
+	glow_material.emission = tint.darkened(0.18)
 	glow_material.emission_energy_multiplier = 1.4
 	glow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -2840,9 +3731,9 @@ func _create_fireball_projectile() -> Node3D:
 		wisp.mesh = wisp_mesh
 		wisp.position = Vector3(0.0, 0.0, 0.18 + float(wisp_index) * 0.13)
 		var wisp_material := StandardMaterial3D.new()
-		wisp_material.albedo_color = Color(0.55, 0.34, 0.82, 0.62 - float(wisp_index) * 0.12)
+		wisp_material.albedo_color = Color(tint.r, tint.g, tint.b, 0.62 - float(wisp_index) * 0.12)
 		wisp_material.emission_enabled = true
-		wisp_material.emission = Color("#8153c4")
+		wisp_material.emission = tint
 		wisp_material.emission_energy_multiplier = 1.1
 		wisp_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		wisp_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -3028,6 +3919,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			soul_choice_button.visible = hud_visible and soul_essence_profile.get("pending_rare_choices", []).size() > 0
 		if is_instance_valid(target_info_panel):
 			target_info_panel.visible = hud_visible and not selected_monster_id.is_empty()
+		if is_instance_valid(network_status_button):
+			network_status_button.visible = hud_visible
+		if is_instance_valid(network_status_panel):
+			network_status_panel.visible = hud_visible and network_status_panel_open
 		if is_instance_valid(minimap_panel):
 			minimap_panel.visible = hud_visible and get_viewport().get_visible_rect().size.x >= 520.0 and not (is_instance_valid(friend_panel) and friend_panel.visible)
 		if is_instance_valid(world_map_panel) and not hud_visible:
@@ -3079,6 +3974,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event.keycode == KEY_F:
+		# The city array and the remote prison gate are world landmarks, not NPCs.
+		if _try_interact_hell_gate():
+			get_viewport().set_input_as_handled()
+			return
 		# Opening an NPC interaction is a UI transition: release the captured cursor
 		# immediately so the player can use dialogue and choice buttons.
 		_try_interact_nearest_npc()
@@ -3148,10 +4047,10 @@ func _build_chat_hud() -> void:
 	if hud == null:
 		return
 	chat_panel = PanelContainer.new()
-	chat_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	chat_panel.offset_left = -438.0
+	chat_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	chat_panel.offset_left = 20.0
 	chat_panel.offset_top = -74.0
-	chat_panel.offset_right = -20.0
+	chat_panel.offset_right = 438.0
 	chat_panel.offset_bottom = -20.0
 	chat_panel.custom_minimum_size = Vector2(418.0, 54.0)
 	var shell := StyleBoxFlat.new()
@@ -3379,16 +4278,25 @@ func _layout_hud() -> void:
 		var is_underworld := str(HHSession.world_snapshot.get("world_id", "")) == "underworld_fengdu"
 		var card_width := minf(380.0 if is_underworld else 360.0, maxf(260.0, viewport_size.x - 420.0))
 		var card_height := compact_hud_panel.custom_minimum_size.y
-		compact_hud_panel.position = Vector2(18.0, 66.0)
+		compact_hud_panel.anchor_left = 0.0
+		compact_hud_panel.anchor_right = 0.0
+		compact_hud_panel.anchor_top = 0.0
+		compact_hud_panel.anchor_bottom = 0.0
+		compact_hud_panel.offset_left = 0.0
+		compact_hud_panel.offset_right = card_width
+		compact_hud_panel.offset_top = 0.0
+		compact_hud_panel.offset_bottom = card_height
 		compact_hud_panel.custom_minimum_size = Vector2(card_width, card_height)
 		compact_hud_panel.size = Vector2(card_width, card_height)
 		if is_instance_valid(compact_hud_label):
-			compact_hud_label.custom_minimum_size = Vector2(card_width - 24.0, card_height - 20.0)
-		var controls_y := 66.0 + card_height + 8.0
-		if is_instance_valid(details_toggle_button):
-			details_toggle_button.position = Vector2(18.0, controls_y)
+			compact_hud_label.custom_minimum_size = Vector2(card_width - 24.0, 56.0)
+		var controls_y := 14.0 + card_height + 8.0
+		# The cultivation shortcut is owned by BottomShortcutPanel/GridContainer.
+		# Never overwrite its container-managed position during chat/HUD relayout.
+		if is_instance_valid(details_toggle_button) and details_toggle_button.get_parent() != hud_shortcut_grid:
+			details_toggle_button.position = Vector2(14.0, controls_y)
 		if is_instance_valid(soul_choice_button):
-			soul_choice_button.position = Vector2(146.0, controls_y)
+			soul_choice_button.position = Vector2(142.0, controls_y)
 	var cultivation_panel := get_node_or_null("HUD/Panel") as Control
 	if cultivation_panel != null:
 		var details_width := minf(560.0, maxf(320.0, viewport_size.x - 48.0))
@@ -3413,25 +4321,29 @@ func _layout_hud() -> void:
 	# The inventory shortcut used to sit at the far-right edge and overlap
 	# the "退出世界" button. Move it into the same row and shift the group
 	# left so every control has its own 112px slot.
-	var utility_left := maxf(12.0, viewport_size.x - 728.0)
+	var utility_left := maxf(12.0, viewport_size.x - 500.0)
 	if is_instance_valid(hud_toggle_button):
 		hud_toggle_button.position = Vector2(utility_left, 16.0)
+		hud_toggle_button.custom_minimum_size = Vector2(104.0, 34.0)
 	if is_instance_valid(hud_restore_button):
 		hud_restore_button.position = Vector2(utility_left, 16.0)
+		hud_restore_button.custom_minimum_size = Vector2(104.0, 34.0)
 	if is_instance_valid(help_button):
-		help_button.position = Vector2(utility_left + 120.0, 16.0)
+		help_button.position = Vector2(utility_left + 112.0, 16.0)
+		help_button.custom_minimum_size = Vector2(104.0, 34.0)
 	if is_instance_valid(audio_settings_button):
-		audio_settings_button.position = Vector2(utility_left + 240.0, 16.0)
+		audio_settings_button.position = Vector2(utility_left + 224.0, 16.0)
+		audio_settings_button.custom_minimum_size = Vector2(104.0, 34.0)
 	if is_instance_valid(leave_world_button):
-		leave_world_button.position = Vector2(utility_left + 360.0, 16.0)
-	if is_instance_valid(inventory_button):
-		inventory_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		inventory_button.position = Vector2(utility_left + 480.0, 16.0)
-		inventory_button.custom_minimum_size = Vector2(112.0, 34.0)
-	if is_instance_valid(party_button):
-		party_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		party_button.position = Vector2(utility_left + 600.0, 16.0)
-		party_button.custom_minimum_size = Vector2(112.0, 34.0)
+		leave_world_button.position = Vector2(utility_left + 336.0, 16.0)
+		leave_world_button.custom_minimum_size = Vector2(104.0, 34.0)
+	if is_instance_valid(network_status_button):
+		network_status_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		network_status_button.offset_left = -58.0
+		network_status_button.offset_right = -14.0
+		network_status_button.offset_top = 14.0
+		network_status_button.offset_bottom = 52.0
+		network_status_button.z_index = 91
 	if is_instance_valid(audio_settings_panel):
 		var audio_width := minf(500.0, maxf(320.0, viewport_size.x - 32.0))
 		var audio_height := minf(430.0, maxf(360.0, viewport_size.y - 32.0))
@@ -3468,14 +4380,96 @@ func _layout_hud() -> void:
 		chat_height = minf(440.0, maxf(280.0, viewport_size.y - 48.0))
 	if is_instance_valid(chat_panel):
 		var chat_width := minf(410.0, maxf(280.0, viewport_size.x - 36.0))
-		chat_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-		chat_panel.offset_left = -chat_width - 18.0
-		chat_panel.offset_right = -18.0
-		chat_panel.offset_top = -chat_height - 18.0
-		chat_panel.offset_bottom = -18.0
+		# Keep chat in its original lower-left position; the cultivation/combat HUD stays centered.
+		chat_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		chat_panel.offset_left = 14.0
+		chat_panel.offset_right = chat_width + 14.0
+		chat_panel.offset_top = -chat_height - 14.0
+		chat_panel.offset_bottom = -14.0
 		chat_panel.custom_minimum_size = Vector2(chat_width, chat_height)
 		if is_instance_valid(chat_scroll):
 			chat_scroll.custom_minimum_size = Vector2(chat_width - 54.0, maxf(150.0, chat_height - 190.0))
+	# A bordered two-column shortcut card sits left of the combat HUD.
+	# Build it only after all three feature buttons exist, then keep the card independent of chat sizing.
+	if is_instance_valid(details_toggle_button) and is_instance_valid(inventory_button) and is_instance_valid(party_button):
+		if not is_instance_valid(hud_shortcut_panel):
+			hud_shortcut_panel = PanelContainer.new()
+			hud_shortcut_panel.name = "BottomShortcutPanel"
+			hud_shortcut_panel.z_index = 31
+			var shortcut_style := StyleBoxFlat.new()
+			shortcut_style.bg_color = Color("#09131d", 0.9)
+			shortcut_style.border_color = Color("#9b7947", 0.92)
+			shortcut_style.set_border_width_all(1)
+			shortcut_style.set_corner_radius_all(9)
+			shortcut_style.content_margin_left = 6.0
+			shortcut_style.content_margin_right = 6.0
+			shortcut_style.content_margin_top = 6.0
+			shortcut_style.content_margin_bottom = 6.0
+			hud_shortcut_panel.add_theme_stylebox_override("panel", shortcut_style)
+			var hud_layer := get_node_or_null("HUD") as CanvasLayer
+			if hud_layer != null:
+				hud_layer.add_child(hud_shortcut_panel)
+			hud_shortcut_grid = GridContainer.new()
+			hud_shortcut_grid.columns = 2
+			hud_shortcut_grid.add_theme_constant_override("h_separation", 5)
+			hud_shortcut_grid.add_theme_constant_override("v_separation", 5)
+			hud_shortcut_panel.add_child(hud_shortcut_grid)
+			for shortcut in [details_toggle_button, inventory_button, party_button]:
+				if shortcut.get_parent() != null:
+					shortcut.get_parent().remove_child(shortcut)
+				# These buttons were originally anchored in different screen corners. Clear their old offsets before the GridContainer takes over layout.
+				shortcut.anchor_left = 0.0
+				shortcut.anchor_top = 0.0
+				shortcut.anchor_right = 0.0
+				shortcut.anchor_bottom = 0.0
+				shortcut.offset_left = 0.0
+				shortcut.offset_top = 0.0
+				shortcut.offset_right = 0.0
+				shortcut.offset_bottom = 0.0
+				shortcut.position = Vector2.ZERO
+				hud_shortcut_grid.add_child(shortcut)
+			var shortcut_spacer := Control.new()
+			shortcut_spacer.custom_minimum_size = Vector2(1.0, 1.0)
+			hud_shortcut_grid.add_child(shortcut_spacer)
+		for shortcut in [details_toggle_button, inventory_button, party_button]:
+			shortcut.custom_minimum_size = Vector2(58.0, 55.0)
+			shortcut.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			shortcut.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			_apply_button_theme(shortcut, true)
+		if is_instance_valid(details_toggle_button):
+			details_toggle_button.text = "🧘\n修炼"
+		if is_instance_valid(inventory_button):
+			inventory_button.text = "🎒\n背包"
+		if is_instance_valid(party_button):
+			party_button.text = "👥\n队伍"
+		var shortcut_panel_width := 142.0
+		var combat_group_width := minf(560.0, maxf(320.0, viewport_size.x - 32.0))
+		var shortcut_group_left := -(shortcut_panel_width + 12.0 + combat_group_width) * 0.5
+		hud_shortcut_panel.anchor_left = 0.5
+		hud_shortcut_panel.anchor_right = 0.5
+		hud_shortcut_panel.anchor_top = 1.0
+		hud_shortcut_panel.anchor_bottom = 1.0
+		hud_shortcut_panel.offset_left = shortcut_group_left
+		hud_shortcut_panel.offset_right = shortcut_group_left + shortcut_panel_width
+		hud_shortcut_panel.offset_top = -142.0
+		hud_shortcut_panel.offset_bottom = -6.0
+		hud_shortcut_panel.custom_minimum_size = Vector2(shortcut_panel_width, 136.0)
+		hud_shortcut_panel.visible = hud_visible
+	else:
+		# If a feature button is still being constructed, never leave the cultivation shortcut at its old top-left position.
+		if is_instance_valid(details_toggle_button):
+			var fallback_combat_width := minf(560.0, maxf(320.0, viewport_size.x - 32.0))
+			var fallback_left := -(142.0 + 12.0 + fallback_combat_width) * 0.5
+			details_toggle_button.anchor_left = 0.5
+			details_toggle_button.anchor_right = 0.5
+			details_toggle_button.anchor_top = 1.0
+			details_toggle_button.anchor_bottom = 1.0
+			details_toggle_button.offset_left = fallback_left
+			details_toggle_button.offset_right = fallback_left + 142.0
+			details_toggle_button.offset_top = -76.0
+			details_toggle_button.offset_bottom = -6.0
+			details_toggle_button.custom_minimum_size = Vector2(142.0, 70.0)
+			details_toggle_button.visible = hud_visible
 	# Party management is a centered modal, matching the inventory interaction layer.
 	if is_instance_valid(party_panel):
 		var party_width := minf(520.0, maxf(300.0, viewport_size.x - 32.0))
@@ -3488,8 +4482,9 @@ func _layout_hud() -> void:
 		party_panel.custom_minimum_size = Vector2(party_width, party_height)
 	# Inventory is a centered modal rather than competing with the friend/chat drawers.
 	if is_instance_valid(inventory_panel):
-		var inventory_width := minf(620.0, maxf(260.0, viewport_size.x - 32.0))
-		var inventory_height := minf(680.0, maxf(280.0, viewport_size.y - 36.0))
+		var inventory_width := minf(1180.0, maxf(300.0, viewport_size.x - 32.0))
+		# Leave a clear safety gap above the bottom skill bar; the item grid scrolls inside this fixed-height window.
+		var inventory_height := minf(620.0, maxf(420.0, viewport_size.y - 220.0))
 		inventory_panel.set_anchors_preset(Control.PRESET_CENTER)
 		inventory_panel.offset_left = -inventory_width * 0.5
 		inventory_panel.offset_right = inventory_width * 0.5
@@ -3498,7 +4493,7 @@ func _layout_hud() -> void:
 		if is_instance_valid(inventory_items):
 			var inventory_scroll := inventory_items.get_parent() as ScrollContainer
 			if inventory_scroll != null:
-				inventory_scroll.custom_minimum_size = Vector2(inventory_width - 44.0, maxf(120.0, inventory_height - 310.0))
+				inventory_scroll.custom_minimum_size = Vector2(maxf(220.0, inventory_width - 390.0), maxf(180.0, inventory_height - 190.0))
 	# NPC dialogue is also centered and sized against the active viewport.
 	if is_instance_valid(npc_panel):
 		var npc_width := minf(600.0, maxf(260.0, viewport_size.x - 28.0))
@@ -3531,8 +4526,27 @@ func _layout_hud() -> void:
 		world_map_panel.custom_minimum_size = Vector2(map_width, map_height)
 		if is_instance_valid(world_map_canvas):
 			world_map_canvas.custom_minimum_size = Vector2(map_width - 48.0, map_height - 112.0)
+	if is_instance_valid(network_status_button):
+		network_status_button.visible = hud_visible
+		network_status_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		network_status_button.offset_left = -58.0
+		network_status_button.offset_right = -14.0
+		network_status_button.offset_top = 14.0
+		network_status_button.offset_bottom = 52.0
+		network_status_button.z_index = 91
+	if is_instance_valid(network_status_panel):
+		network_status_panel.visible = network_status_panel_open and hud_visible
+		var network_panel_width := minf(302.0, maxf(220.0, viewport_size.x - 36.0))
+		network_status_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		network_status_panel.offset_left = -network_panel_width - 14.0
+		network_status_panel.offset_right = -14.0
+		network_status_panel.offset_top = 58.0
+		network_status_panel.offset_bottom = 362.0
+		network_status_panel.custom_minimum_size = Vector2(network_panel_width, 304.0)
+		network_status_panel.z_index = 90
+		network_status_panel.move_to_front()
 	if is_instance_valid(minimap_panel):
-		var map_visible: bool = viewport_size.x >= 520.0 and hud_visible and not (is_instance_valid(friend_panel) and friend_panel.visible)
+		var map_visible: bool = viewport_size.x >= 520.0 and hud_visible and not network_status_panel_open and not (is_instance_valid(friend_panel) and friend_panel.visible)
 		minimap_panel.visible = map_visible
 		minimap_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 		minimap_panel.offset_left = -210.0
@@ -3552,26 +4566,44 @@ func _layout_hud() -> void:
 		threat_alert_panel.custom_minimum_size = Vector2(threat_width, 52.0)
 	if is_instance_valid(notification_panel):
 		_layout_notification_panel()
-	var vitals_height := minf(382.0, maxf(270.0, viewport_size.y - 210.0))
 	if is_instance_valid(vitals_panel):
-		var vitals_width := minf(326.0, maxf(250.0, viewport_size.x - 36.0))
-		vitals_panel.custom_minimum_size = Vector2(vitals_width, vitals_height)
-		vitals_panel.size = Vector2(vitals_width, vitals_height)
-		vitals_panel.offset_left = 18.0
-		vitals_panel.offset_top = -vitals_height - 18.0
-		vitals_panel.offset_right = 18.0 + vitals_width
-		vitals_panel.offset_bottom = -18.0
-		if is_instance_valid(health_bar):
-			health_bar.custom_minimum_size.x = vitals_width - 44.0
-		if is_instance_valid(mana_bar):
-			mana_bar.custom_minimum_size.x = vitals_width - 44.0
+		vitals_panel.visible = false
+	if is_instance_valid(combat_resource_panel):
+		var resource_width := minf(560.0, maxf(320.0, viewport_size.x - 32.0))
+		combat_resource_panel.anchor_left = 0.5
+		combat_resource_panel.anchor_right = 0.5
+		combat_resource_panel.anchor_top = 1.0
+		combat_resource_panel.anchor_bottom = 1.0
+		var resource_left_offset := (142.0 + 12.0 - resource_width) * 0.5
+		combat_resource_panel.offset_left = resource_left_offset
+		combat_resource_panel.offset_right = resource_left_offset + resource_width
+		combat_resource_panel.offset_top = -142.0
+		combat_resource_panel.offset_bottom = -88.0
+		combat_resource_panel.custom_minimum_size = Vector2(resource_width, 54.0)
+		combat_resource_panel.visible = hud_visible
+	if is_instance_valid(spell_hotbar_panel):
+		var hotbar_width := minf(560.0, maxf(300.0, viewport_size.x - 24.0))
+		var hotbar_bottom := -6.0
+		spell_hotbar_panel.anchor_left = 0.5
+		spell_hotbar_panel.anchor_right = 0.5
+		spell_hotbar_panel.anchor_top = 1.0
+		spell_hotbar_panel.anchor_bottom = 1.0
+		var hotbar_left_offset := (142.0 + 12.0 - hotbar_width) * 0.5
+		spell_hotbar_panel.offset_left = hotbar_left_offset
+		spell_hotbar_panel.offset_right = hotbar_left_offset + hotbar_width
+		spell_hotbar_panel.offset_top = hotbar_bottom - 76.0
+		spell_hotbar_panel.offset_bottom = hotbar_bottom
+		spell_hotbar_panel.custom_minimum_size = Vector2(hotbar_width, 76.0)
+		spell_hotbar_panel.visible = hud_visible
+		if is_instance_valid(spell_hotbar_grid):
+			spell_hotbar_grid.columns = 8
 	if is_instance_valid(exploration_open_button):
-		# Keep exploration below the vitals card at bottom-left.
+		# Keep exploration controls above the bottom-left chat drawer.
 		exploration_open_button.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-		exploration_open_button.offset_left = 18.0
-		exploration_open_button.offset_top = -vitals_height - 66.0
-		exploration_open_button.offset_right = 180.0
-		exploration_open_button.offset_bottom = -vitals_height - 20.0
+		exploration_open_button.offset_left = 14.0
+		exploration_open_button.offset_top = -(chat_height + 66.0)
+		exploration_open_button.offset_right = 176.0
+		exploration_open_button.offset_bottom = -(chat_height + 20.0)
 
 func _on_chat_input_gui_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
@@ -4394,10 +5426,10 @@ func _build_inventory_ui() -> void:
 
 	inventory_panel = PanelContainer.new()
 	inventory_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	inventory_panel.offset_left = -360.0
+	inventory_panel.offset_left = -940.0
 	inventory_panel.offset_top = 68.0
 	inventory_panel.offset_right = -18.0
-	inventory_panel.offset_bottom = 470.0
+	inventory_panel.offset_bottom = 790.0
 	inventory_panel.visible = false
 	_apply_panel_theme(inventory_panel)
 	hud.add_child(inventory_panel)
@@ -4420,25 +5452,111 @@ func _build_inventory_ui() -> void:
 		_restore_mouse_after_modal()
 	)
 	heading.add_child(close_button)
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 12)
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(body)
+	# Left column: character portrait and the eight server-backed equipment slots.
+	var character_panel := PanelContainer.new()
+	character_panel.custom_minimum_size = Vector2(330.0, 470.0)
+	_apply_panel_theme(character_panel)
+	body.add_child(character_panel)
+	var character_layout := VBoxContainer.new()
+	character_layout.add_theme_constant_override("separation", 8)
+	character_panel.add_child(character_layout)
+	var character_title := Label.new()
+	character_title.text = "角色外观 · 装备"
+	character_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	character_title.add_theme_font_size_override("font_size", 16)
+	character_title.add_theme_color_override("font_color", Color("#e8d3aa"))
+	character_layout.add_child(character_title)
+	var portrait_frame := PanelContainer.new()
+	portrait_frame.custom_minimum_size = Vector2(290.0, 160.0)
+	var portrait_style := StyleBoxFlat.new()
+	portrait_style.bg_color = Color("#0b1623", 0.96)
+	portrait_style.border_color = Color("#8f754f", 0.86)
+	portrait_style.set_border_width_all(1)
+	portrait_style.set_corner_radius_all(8)
+	portrait_frame.add_theme_stylebox_override("panel", portrait_style)
+	character_layout.add_child(portrait_frame)
+	var portrait_view_container := SubViewportContainer.new()
+	portrait_view_container.stretch = true
+	portrait_view_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	portrait_view_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	portrait_view_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	portrait_frame.add_child(portrait_view_container)
+	var portrait_viewport := SubViewport.new()
+	portrait_viewport.size = Vector2i(290, 160)
+	portrait_viewport.transparent_bg = true
+	portrait_viewport.own_world_3d = true
+	portrait_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	portrait_view_container.add_child(portrait_viewport)
+	var portrait_world := Node3D.new()
+	portrait_viewport.add_child(portrait_world)
+	var portrait_camera := Camera3D.new()
+	portrait_camera.position = Vector3(0.0, 1.15, 3.8)
+	portrait_world.add_child(portrait_camera)
+	portrait_camera.look_at(Vector3(0.0, 0.95, 0.0), Vector3.UP)
+	portrait_camera.fov = 38.0
+	portrait_camera.current = true
+	var portrait_light := DirectionalLight3D.new()
+	portrait_light.rotation_degrees = Vector3(-28.0, -25.0, 0.0)
+	portrait_light.light_energy = 1.35
+	portrait_world.add_child(portrait_light)
+	var portrait_fill := OmniLight3D.new()
+	portrait_fill.position = Vector3(1.8, 1.5, 2.2)
+	portrait_fill.light_energy = 0.65
+	portrait_fill.omni_range = 5.0
+	portrait_world.add_child(portrait_fill)
+	var source_humanoid: Variant = local_player.get("player_humanoid") if is_instance_valid(local_player) else null
+	var portrait_character: Node3D
+	if source_humanoid is Node3D:
+		portrait_character = (source_humanoid as Node3D).duplicate() as Node3D
+	else:
+		portrait_character = UnderworldVisualFactory.create_player_humanoid()
+	portrait_character.position = Vector3.ZERO
+	portrait_character.rotation = Vector3.ZERO
+	portrait_world.add_child(portrait_character)
 	var equipment_title := Label.new()
-	equipment_title.text = "已装备"
-	layout.add_child(equipment_title)
-	inventory_equipment = VBoxContainer.new()
-	layout.add_child(inventory_equipment)
+	equipment_title.text = "已穿戴装备"
+	equipment_title.add_theme_font_size_override("font_size", 14)
+	equipment_title.add_theme_color_override("font_color", Color("#d7b77c"))
+	character_layout.add_child(equipment_title)
+	inventory_equipment = GridContainer.new()
+	inventory_equipment.name = "EquippedSlotGrid"
+	inventory_equipment.columns = 2
+	inventory_equipment.add_theme_constant_override("h_separation", 6)
+	inventory_equipment.add_theme_constant_override("v_separation", 6)
+	character_layout.add_child(inventory_equipment)
+	# Right column: filters, sorting and the item-slot grid.
+	var items_panel := PanelContainer.new()
+	items_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	items_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_apply_panel_theme(items_panel)
+	body.add_child(items_panel)
+	var items_layout := VBoxContainer.new()
+	items_layout.add_theme_constant_override("separation", 7)
+	items_panel.add_child(items_layout)
 	inventory_status = Label.new()
 	inventory_status.text = "正在读取背包……"
-	layout.add_child(inventory_status)
+	items_layout.add_child(inventory_status)
 	var filter_row := HBoxContainer.new()
-	layout.add_child(filter_row)
+	filter_row.add_theme_constant_override("separation", 5)
+	items_layout.add_child(filter_row)
+	inventory_filter_buttons.clear()
 	for filter_data in [["all","全部"],["equipment","装备"],["consumable","消耗品"],["material","材料"],["quest","任务"]] :
 		var filter_button := Button.new()
 		filter_button.text = filter_data[1]
 		_apply_button_theme(filter_button)
 		filter_button.pressed.connect(_on_inventory_filter_pressed.bind(filter_data[0]))
+		inventory_filter_buttons[str(filter_data[0])] = filter_button
 		filter_row.add_child(filter_button)
+	_refresh_inventory_filter_styles()
 	var crafting_button := Button.new()
 	crafting_button.text = "锻造"
-	_apply_button_theme(crafting_button, true)
+	# Crafting opens a separate action dialog; it is not a selected inventory category.
+	_apply_button_theme(crafting_button)
 	crafting_button.pressed.connect(_open_equipment_crafting)
 	filter_row.add_child(crafting_button)
 	inventory_sort_option = OptionButton.new()
@@ -4446,12 +5564,18 @@ func _build_inventory_ui() -> void:
 	inventory_sort_option.add_item("名称排序", 1)
 	inventory_sort_option.add_item("数量排序", 2)
 	inventory_sort_option.item_selected.connect(_on_inventory_sort_selected)
-	layout.add_child(inventory_sort_option)
+	items_layout.add_child(inventory_sort_option)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(320.0, 330.0)
+	scroll.custom_minimum_size = Vector2(420.0, 360.0)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	layout.add_child(scroll)
-	inventory_items = VBoxContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	items_layout.add_child(scroll)
+	inventory_items = GridContainer.new()
+	inventory_items.name = "InventorySlotGrid"
+	inventory_items.columns = 7
+	inventory_items.add_theme_constant_override("h_separation", 8)
+	inventory_items.add_theme_constant_override("v_separation", 8)
 	inventory_items.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(inventory_items)
 	inventory_http = HTTPRequest.new()
@@ -4535,6 +5659,7 @@ func _on_inventory_request_completed(result: int, response_code: int, _headers: 
 	var capacity: Dictionary = parsed.get("capacity", {})
 	var used_slots := int(capacity.get("used_slots", inventory_cache.size()))
 	var max_slots := int(capacity.get("max_slots", 40))
+	inventory_max_slots = maxi(1, max_slots)
 	var free_slots := int(capacity.get("free_slots", max(0, max_slots - used_slots)))
 	inventory_status.text = "背包格子：" + str(used_slots) + " / " + str(max_slots) + " · 空余 " + str(free_slots) + " · 物品种类 " + str(inventory_cache.size())
 	_render_inventory_items()
@@ -4544,7 +5669,14 @@ func _on_inventory_request_completed(result: int, response_code: int, _headers: 
 
 func _on_inventory_filter_pressed(filter_type: String) -> void:
 	inventory_filter = filter_type
+	_refresh_inventory_filter_styles()
 	_render_inventory_items()
+
+func _refresh_inventory_filter_styles() -> void:
+	for filter_key in inventory_filter_buttons.keys():
+		var filter_button: Button = inventory_filter_buttons[filter_key]
+		if is_instance_valid(filter_button):
+			_apply_button_theme(filter_button, str(filter_key) == inventory_filter)
 
 func _on_inventory_sort_selected(index: int) -> void:
 	match index:
@@ -4574,69 +5706,117 @@ func _render_inventory_items() -> void:
 					return int(a.get("quality", 1)) > int(b.get("quality", 1))
 				return str(a.get("name", "")) < str(b.get("name", ""))
 	)
-	if items.is_empty():
+	if items.is_empty() and inventory_filter != "all":
 		var empty_label := Label.new()
 		empty_label.text = "当前分类没有物品。"
 		inventory_items.add_child(empty_label)
 		return
+	var viewport_width := get_viewport().get_visible_rect().size.x
+	inventory_items.columns = 7 if viewport_width >= 1100.0 else (5 if viewport_width >= 760.0 else 3)
 	for item in items:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		inventory_items.add_child(row)
-		var line := Label.new()
 		var quality := int(item.get("quality", 1))
 		var quality_names := ["普通", "优秀", "精良", "稀有", "传说"]
-		var quality_name: String = quality_names[clampi(quality - 1, 0, quality_names.size() - 1)]
+		var quality_colors := ["#536273", "#4c9a68", "#4389c7", "#9863c7", "#d49a43"]
+		var quality_index := clampi(quality - 1, 0, quality_names.size() - 1)
+		var quality_name: String = quality_names[quality_index]
 		var enhancement_level := int(item.get("enhancement_level", 0))
-		line.text = str(item.get("name", item.get("item_id", "未知物品"))) + (" +" + str(enhancement_level) if enhancement_level > 0 else "") + " · " + quality_name + " · ×" + str(item.get("quantity", 0))
-		line.add_theme_color_override("font_color", Color("#e7dfd2"))
-		line.add_theme_font_size_override("font_size", 14)
-		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		row.add_child(line)
-		var detail_button := Button.new()
-		detail_button.text = "详情"
-		_apply_button_theme(detail_button)
-		detail_button.pressed.connect(_show_item_details.bind(item))
-		row.add_child(detail_button)
+		var item_name := str(item.get("name", item.get("item_id", "未知物品")))
+		var item_type := str(item.get("item_type", ""))
+		var item_icon := "✦"
+		match item_type:
+			"equipment": item_icon = "⚔"
+			"consumable": item_icon = "瓶"
+			"material": item_icon = "◆"
+			"quest": item_icon = "卷"
+		var slot := PanelContainer.new()
+		slot.custom_minimum_size = Vector2(100.0, 116.0)
+		var slot_style := StyleBoxFlat.new()
+		slot_style.bg_color = Color("#111d2a", 0.96)
+		slot_style.border_color = Color(quality_colors[quality_index])
+		slot_style.set_border_width_all(2 if quality >= 4 else 1)
+		slot_style.set_corner_radius_all(7)
+		slot_style.content_margin_left = 4.0
+		slot_style.content_margin_right = 4.0
+		slot_style.content_margin_top = 4.0
+		slot_style.content_margin_bottom = 4.0
+		slot.add_theme_stylebox_override("panel", slot_style)
+		inventory_items.add_child(slot)
+		var slot_layout := VBoxContainer.new()
+		slot_layout.add_theme_constant_override("separation", 3)
+		slot.add_child(slot_layout)
+		var item_button := Button.new()
+		item_button.custom_minimum_size = Vector2(88.0, 72.0)
+		item_button.text = item_icon + "\n" + item_name.left(7) + (" +" + str(enhancement_level) if enhancement_level > 0 else "") + "\n×" + str(item.get("quantity", 0))
+		item_button.tooltip_text = item_name + " · " + quality_name + " · 点击查看详情"
+		_apply_button_theme(item_button, false)
+		item_button.add_theme_font_size_override("font_size", 12)
+		item_button.pressed.connect(_show_item_details.bind(item))
+		slot_layout.add_child(item_button)
+		var action_row := HBoxContainer.new()
+		action_row.add_theme_constant_override("separation", 2)
+		slot_layout.add_child(action_row)
 		var item_id := str(item.get("item_id", ""))
 		if item_id in ["tome_suppressing_talisman", "tome_ghost_gate_chain"]:
 			var tome_spell_id := "ice_bolt" if item_id == "tome_suppressing_talisman" else "taunt"
 			var tome_known := _is_spell_known(tome_spell_id)
 			var study_button := Button.new()
-			study_button.text = "已掌握" if tome_known else ("研读中…" if spell_learning_busy else "研读")
+			study_button.text = "已掌握" if tome_known else ("研读中" if spell_learning_busy else "研读")
 			study_button.disabled = spell_learning_busy or tome_known
 			_apply_button_theme(study_button, true)
+			study_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			study_button.pressed.connect(_on_learn_spell_pressed.bind(item_id))
-			row.add_child(study_button)
-		if str(item.get("item_type", "")) == "equipment":
+			action_row.add_child(study_button)
+		if item_type == "equipment":
 			var equip_button := Button.new()
 			equip_button.text = "穿戴"
 			_apply_button_theme(equip_button, true)
-			equip_button.pressed.connect(_on_equip_item_pressed.bind(str(item.get("item_id", "")), str(item.get("equipment_slot", "")), str(item.get("instance_id", ""))))
-			row.add_child(equip_button)
+			equip_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			equip_button.pressed.connect(_on_equip_item_pressed.bind(item_id, str(item.get("equipment_slot", "")), str(item.get("instance_id", ""))))
+			action_row.add_child(equip_button)
 			var instance_id := str(item.get("instance_id", ""))
 			if not instance_id.is_empty():
 				var enhance_button := Button.new()
-				enhance_button.text = "强化"
+				enhance_button.text = "强"
 				enhance_button.disabled = enhancement_busy
 				_apply_button_theme(enhance_button, true)
-				enhance_button.pressed.connect(_confirm_enhance_equipment.bind(instance_id, str(item.get("name", "装备")), enhancement_level, quality))
-				row.add_child(enhance_button)
+				enhance_button.pressed.connect(_confirm_enhance_equipment.bind(instance_id, item_name, enhancement_level, quality))
+				action_row.add_child(enhance_button)
 				var salvage_button := Button.new()
-				salvage_button.text = "分解"
+				salvage_button.text = "分"
 				salvage_button.disabled = salvage_busy
 				_apply_button_theme(salvage_button)
-				salvage_button.pressed.connect(_confirm_salvage_equipment.bind(instance_id, str(item.get("name", "装备"))))
-				row.add_child(salvage_button)
-		elif str(item.get("item_type", "")) == "consumable":
+				salvage_button.pressed.connect(_confirm_salvage_equipment.bind(instance_id, item_name))
+				action_row.add_child(salvage_button)
+		elif item_type == "consumable":
 			var use_button := Button.new()
-			use_button.text = "使用"
-			_apply_button_theme(use_button, true)
+			use_button.text = "使用" if not consumable_busy else "处理中"
 			use_button.disabled = consumable_busy
-			use_button.text = "结算中…" if consumable_busy else "使用"
-			use_button.pressed.connect(_on_use_consumable_pressed.bind(str(item.get("item_id", ""))))
-			row.add_child(use_button)
+			_apply_button_theme(use_button, true)
+			use_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			use_button.pressed.connect(_on_use_consumable_pressed.bind(item_id))
+			action_row.add_child(use_button)
+		if action_row.get_child_count() == 0:
+			var quality_label := Label.new()
+			quality_label.text = quality_name
+			quality_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			quality_label.add_theme_font_size_override("font_size", 10)
+			quality_label.add_theme_color_override("font_color", Color(quality_colors[quality_index]))
+			action_row.add_child(quality_label)
+		for action_control in action_row.get_children():
+			if action_control is Button:
+				action_control.add_theme_font_size_override("font_size", 10)
+				action_control.custom_minimum_size.y = 24.0
+	if inventory_filter == "all":
+		for empty_index in range(maxi(0, inventory_max_slots - items.size())):
+			var empty_slot := PanelContainer.new()
+			empty_slot.custom_minimum_size = Vector2(100.0, 116.0)
+			var empty_style := StyleBoxFlat.new()
+			empty_style.bg_color = Color("#0b1420", 0.72)
+			empty_style.border_color = Color("#28394a", 0.9)
+			empty_style.set_border_width_all(1)
+			empty_style.set_corner_radius_all(7)
+			empty_slot.add_theme_stylebox_override("panel", empty_style)
+			inventory_items.add_child(empty_slot)
 
 func _show_item_details(item: Dictionary) -> void:
 	var dialog := AcceptDialog.new()
@@ -4732,14 +5912,18 @@ func _clear_monster_target() -> void:
 		_refresh_monster_nameplate(previous_target_id)
 	if is_instance_valid(target_info_panel):
 		target_info_panel.visible = false
+	if is_instance_valid(boss_combat_panel):
+		boss_combat_panel.visible = false
 
 func _update_target_info() -> void:
 	if not is_instance_valid(target_info_panel) or not is_instance_valid(target_info_label):
 		return
 	if selected_monster_id.is_empty() or not monsters.has(selected_monster_id):
 		target_info_panel.visible = false
+		_update_boss_combat_hud({})
 		return
 	var entity: Dictionary = monster_entities.get(selected_monster_id, {})
+	_update_boss_combat_hud(BossCombatPresentation.build_boss_bar_state(entity, true))
 	var title := str(entity.get("name", "怪物")) + "  ·  Lv." + str(int(entity.get("level", 1)))
 	var rank_text := ""
 	if bool(entity.get("is_boss", false)):
@@ -4815,6 +5999,265 @@ func _update_target_info() -> void:
 		hp_line += "    ·    目标状态同步中"
 	target_info_label.text = title + "\n" + hp_line + "\nTab 切换目标"
 	target_info_panel.visible = hud_visible
+
+func _update_boss_encounters() -> void:
+	if not is_instance_valid(local_player):
+		return
+	var active_ids: Dictionary = {}
+	for monster_id_variant in monsters.keys():
+		var monster_id := str(monster_id_variant)
+		var entity: Dictionary = monster_entities.get(monster_id, {})
+		var monster_node := monsters.get(monster_id) as Node3D
+		if not is_instance_valid(monster_node):
+			continue
+		var distance: float = local_player.global_position.distance_to(monster_node.global_position)
+		var encounter := BossCombatPresentation.build_encounter_state(entity, distance, 24.0)
+		if not bool(encounter.get("is_boss", false)):
+			continue
+		active_ids[monster_id] = true
+		if int(entity.get("health", 1)) <= 0 or bool(entity.get("death_pending", false)):
+			boss_encounter_notified[monster_id] = false
+			continue
+		if bool(encounter.get("inside", false)) and not bool(boss_encounter_notified.get(monster_id, false)):
+			boss_encounter_notified[monster_id] = true
+			var encounter_name := str(encounter.get("name", "冥界首领"))
+			var theme_hint := str(encounter.get("theme_hint", ""))
+			var alert := "⚠ 首领接近 · " + encounter_name + " · Lv." + str(encounter.get("level", 1))
+			if not theme_hint.is_empty():
+				alert += "\n" + theme_hint
+			var theme := BossCombatPresentation.get_theme_profile(entity)
+			_record_boss_combat_event(monster_id, "遭遇", encounter_name)
+			_show_boss_event_banner("首领现身 · " + encounter_name, theme.get("subtitle", theme_hint), theme.get("accent", Color("#c65d55")), 4.0)
+			_show_notification(alert, 4.5)
+		elif not bool(encounter.get("inside", false)) and distance > 30.0:
+			boss_encounter_notified[monster_id] = false
+	for notified_id in boss_encounter_notified.keys():
+		if not monsters.has(notified_id):
+			boss_encounter_notified.erase(notified_id)
+
+
+func _update_boss_combat_hud(state: Dictionary) -> void:
+	if not is_instance_valid(boss_combat_panel):
+		return
+	var visible_state := bool(state.get("visible", false)) and hud_visible
+	boss_combat_panel.visible = visible_state
+	if not visible_state:
+		boss_combat_panel.set_meta("last_phase_key", "")
+		boss_combat_panel.set_meta("last_health_state", "")
+		boss_combat_panel.set_meta("last_boss_id", "")
+		return
+	var current_boss_id := selected_monster_id
+	var previous_boss_id := str(boss_combat_panel.get_meta("last_boss_id", ""))
+	if current_boss_id != previous_boss_id:
+		boss_combat_panel.set_meta("last_boss_id", current_boss_id)
+		boss_combat_panel.set_meta("last_phase_key", "")
+		boss_combat_panel.set_meta("last_health_state", "")
+		_play_boss_bar_entrance()
+	var boss_entity: Dictionary = monster_entities.get(current_boss_id, {})
+	var theme := BossCombatPresentation.get_theme_profile(boss_entity)
+	var accent: Color = theme.get("accent", Color("#c65d55"))
+	var panel_style := boss_combat_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if panel_style != null:
+		panel_style.border_color = accent
+	boss_combat_health_fill.bg_color = accent
+	var boss_name := str(state.get("name", "冥界首领"))
+	var boss_level := int(state.get("level", 1))
+	var current_hp := int(state.get("health", 0))
+	var maximum_hp := maxi(1, int(state.get("max_health", 1)))
+	boss_combat_name_label.text = "★  " + boss_name + "  ·  Lv." + str(boss_level)
+	boss_combat_name_label.add_theme_color_override("font_color", accent.lightened(0.28))
+	var health_state := BossCombatPresentation.get_health_state(current_hp, maximum_hp)
+	var health_state_id := str(health_state.get("id", "stable"))
+	var previous_health_state := str(boss_combat_panel.get_meta("last_health_state", ""))
+	if not previous_health_state.is_empty() and health_state_id != previous_health_state:
+		_record_boss_combat_event(current_boss_id, "生命阶段变化", str(health_state.get("label", health_state_id)))
+		if health_state_id == "critical":
+			_show_boss_event_banner("首领生命危急", boss_name + " 已进入濒危阶段", accent, 3.0)
+	boss_combat_panel.set_meta("last_health_state", health_state_id)
+	boss_combat_phase_label.text = str(theme.get("title", "首领遭遇")) + "  ·  " + str(state.get("phase_label", "首领遭遇")) + "  ·  " + str(health_state.get("label", "状态稳定"))
+	boss_combat_health_label.text = "生命  %s / %s" % [str(current_hp), str(maximum_hp)]
+	boss_combat_health_bar.max_value = maximum_hp
+	boss_combat_health_bar.value = clampi(current_hp, 0, maximum_hp)
+	var ratio := float(current_hp) / float(maximum_hp)
+	boss_combat_health_fill.bg_color = Color("#d14e48") if ratio <= 0.25 else Color("#c17a4d") if ratio <= 0.55 else accent
+	var phase_profile := BossCombatPresentation.get_phase_profile(boss_entity)
+	var phase_key := str(state.get("phase_key", phase_profile.get("key", "")))
+	var phase_label := str(state.get("phase_label", phase_profile.get("label", "首领遭遇")))
+	var previous_phase := str(boss_combat_panel.get_meta("last_phase_key", ""))
+	if not phase_key.is_empty() and not previous_phase.is_empty() and phase_key != previous_phase:
+		var phase_accent: Color = phase_profile.get("accent", accent)
+		_play_boss_phase_transition(phase_accent)
+		_show_boss_event_banner("首领形态变化 · " + boss_name, str(phase_profile.get("theme_title", "冥界首领")) + "  ·  " + phase_label, phase_accent, 2.8)
+		_record_boss_combat_event(current_boss_id, "阶段变化", phase_label)
+	if not phase_key.is_empty():
+		boss_combat_panel.set_meta("last_phase_key", phase_key)
+
+
+func _record_boss_combat_event(boss_id: String, event_type: String, detail: String) -> void:
+	var line := "[首领战报] %s · %s" % [event_type, detail]
+	boss_combat_log.append(line)
+	while boss_combat_log.size() > 30:
+		boss_combat_log.pop_front()
+	_refresh_boss_combat_log()
+	_append_chat_line(line, "system")
+
+
+func _refresh_boss_combat_log() -> void:
+	if is_instance_valid(boss_combat_log_toggle_button):
+		boss_combat_log_toggle_button.visible = not boss_combat_log.is_empty()
+		boss_combat_log_toggle_button.text = "首领战报  ▾" if boss_combat_log_expanded else "首领战报  ▸"
+	if is_instance_valid(boss_combat_log_label):
+		boss_combat_log_label.text = BossCombatPresentation.format_combat_log(boss_combat_log, 8)
+		boss_combat_log_label.visible = boss_combat_log_expanded
+
+
+func _toggle_boss_combat_log() -> void:
+	boss_combat_log_expanded = not boss_combat_log_expanded
+	_refresh_boss_combat_log()
+	_layout_hud()
+
+
+func _play_boss_bar_entrance() -> void:
+	if not is_instance_valid(boss_combat_panel):
+		return
+	var old_tween: Variant = boss_combat_panel.get_meta("entrance_tween") if boss_combat_panel.has_meta("entrance_tween") else null
+	if old_tween is Tween and is_instance_valid(old_tween) and (old_tween as Tween).is_running():
+		(old_tween as Tween).kill()
+	boss_combat_panel.scale = Vector2(0.94, 0.82)
+	var tween := create_tween()
+	tween.set_trans(Tween.TRANS_BACK)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(boss_combat_panel, "scale", Vector2.ONE, 0.42)
+	boss_combat_panel.set_meta("entrance_tween", tween)
+
+
+func _show_boss_settlement_panel(boss_name: String, boss_level: int, stats: Dictionary, rewards: String, accent: Color, contribution_only: bool) -> void:
+	var hud := get_node_or_null("HUD") as CanvasLayer
+	if hud == null:
+		return
+	if not is_instance_valid(boss_settlement_panel):
+		boss_settlement_panel = PanelContainer.new()
+		boss_settlement_panel.name = "BossSettlementPanel"
+		boss_settlement_panel.set_anchors_preset(Control.PRESET_CENTER)
+		boss_settlement_panel.offset_left = -270.0
+		boss_settlement_panel.offset_top = -190.0
+		boss_settlement_panel.offset_right = 270.0
+		boss_settlement_panel.offset_bottom = 190.0
+		boss_settlement_panel.visible = false
+		boss_settlement_panel.z_index = 120
+		boss_settlement_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+		hud.add_child(boss_settlement_panel)
+		var layout := VBoxContainer.new()
+		layout.add_theme_constant_override("separation", 10)
+		boss_settlement_panel.add_child(layout)
+		var header := HBoxContainer.new()
+		layout.add_child(header)
+		boss_settlement_title = Label.new()
+		boss_settlement_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		boss_settlement_title.add_theme_font_size_override("font_size", 21)
+		header.add_child(boss_settlement_title)
+		var close_button := Button.new()
+		close_button.text = "关闭"
+		close_button.pressed.connect(_close_boss_settlement_panel)
+		header.add_child(close_button)
+		var divider := HSeparator.new()
+		layout.add_child(divider)
+		boss_settlement_details = Label.new()
+		boss_settlement_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		boss_settlement_details.custom_minimum_size = Vector2(490.0, 112.0)
+		boss_settlement_details.add_theme_font_size_override("font_size", 14)
+		layout.add_child(boss_settlement_details)
+		var reward_title := Label.new()
+		reward_title.text = "服务端结算奖励"
+		reward_title.add_theme_color_override("font_color", Color("#e4c68f"))
+		reward_title.add_theme_font_size_override("font_size", 14)
+		layout.add_child(reward_title)
+		boss_settlement_rewards = Label.new()
+		boss_settlement_rewards.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		boss_settlement_rewards.custom_minimum_size = Vector2(490.0, 88.0)
+		boss_settlement_rewards.add_theme_font_size_override("font_size", 13)
+		layout.add_child(boss_settlement_rewards)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#100f18", 0.98)
+	style.border_color = accent
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 18.0
+	style.content_margin_right = 18.0
+	style.content_margin_top = 16.0
+	style.content_margin_bottom = 16.0
+	boss_settlement_panel.add_theme_stylebox_override("panel", style)
+	boss_settlement_title.text = "★ 首领讨伐 · " + boss_name + ("  Lv." + str(boss_level) if boss_level > 0 else "")
+	boss_settlement_title.add_theme_color_override("font_color", accent.lightened(0.35))
+	if bool(stats.get("has_combat_data", false)):
+		var seconds := int(round(float(stats.get("elapsed_seconds", 0.0))))
+		var duration_text := "%02d:%02d" % [int(seconds / 60), seconds % 60]
+		boss_settlement_details.text = "本客户端记录的讨伐数据\n伤害：%d    DPS：%d    最高单次：%d\n命中：%d 次    暴击：%d 次    记录时长：%s\n近战：%d    投射/法术：%d    持续效果：%d" % [
+			int(stats.get("damage", 0)), int(stats.get("dps", 0)), int(stats.get("highest_hit", 0)),
+			int(stats.get("hit_count", 0)), int(stats.get("critical_hits", 0)), duration_text,
+			int(stats.get("melee_damage", 0)), int(stats.get("projectile_damage", 0)), int(stats.get("effect_damage", 0))
+		]
+		boss_settlement_details.text += "\n技能事件：" + str(stats.get("skill_summary", "暂无技能事件记录"))
+	else:
+		boss_settlement_details.text = "本客户端未收到足够的首领命中记录，伤害统计暂无数据。"
+	if contribution_only:
+		boss_settlement_details.text += "\n本次结算标记为参与击败。"
+	boss_settlement_rewards.text = rewards
+	boss_settlement_rewards.add_theme_color_override("font_color", Color("#f0dfbd"))
+	boss_settlement_panel.visible = true
+	boss_settlement_panel.modulate.a = 0.0
+	var tween := create_tween()
+	tween.tween_property(boss_settlement_panel, "modulate:a", 1.0, 0.22)
+	boss_settlement_panel.set_meta("show_tween", tween)
+
+
+func _close_boss_settlement_panel() -> void:
+	if is_instance_valid(boss_settlement_panel):
+		boss_settlement_panel.visible = false
+
+
+func _show_boss_event_banner(title: String, subtitle: String, accent: Color, duration: float = 3.5) -> void:
+	if not is_instance_valid(boss_event_banner) or not is_instance_valid(boss_event_banner_label):
+		return
+	var old_tween: Variant = boss_event_banner.get_meta("banner_tween") if boss_event_banner.has_meta("banner_tween") else null
+	if old_tween is Tween and is_instance_valid(old_tween) and (old_tween as Tween).is_running():
+		(old_tween as Tween).kill()
+	var style := boss_event_banner.get_theme_stylebox("panel") as StyleBoxFlat
+	if style != null:
+		style.border_color = accent
+	boss_event_banner_label.text = title + "\n" + subtitle
+	boss_event_banner_label.add_theme_color_override("font_color", accent.lightened(0.5))
+	boss_event_banner.visible = true
+	boss_event_banner.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	boss_event_banner.scale = Vector2(0.9, 0.9)
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(boss_event_banner, "modulate:a", 1.0, 0.22)
+	tween.tween_property(boss_event_banner, "scale", Vector2.ONE, 0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.chain().tween_interval(maxf(duration, 0.5))
+	tween.tween_property(boss_event_banner, "modulate:a", 0.0, 0.3)
+	tween.tween_callback(func() -> void:
+		if is_instance_valid(boss_event_banner):
+			boss_event_banner.visible = false
+	)
+	boss_event_banner.set_meta("banner_tween", tween)
+
+
+func _play_boss_phase_transition(accent: Color = Color("#ff9b76")) -> void:
+	if not is_instance_valid(boss_combat_panel):
+		return
+	var panel_style := boss_combat_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if panel_style == null:
+		return
+	var old_tween: Variant = boss_combat_panel.get_meta("phase_tween") if boss_combat_panel.has_meta("phase_tween") else null
+	if old_tween is Tween and is_instance_valid(old_tween) and (old_tween as Tween).is_running():
+		(old_tween as Tween).kill()
+	var base_color := panel_style.border_color
+	panel_style.border_color = accent.lightened(0.32)
+	var tween := create_tween()
+	tween.tween_property(panel_style, "border_color", base_color, 0.72)
+	boss_combat_panel.set_meta("phase_tween", tween)
+
 
 func _pick_monster_target_at_screen_position(screen_position: Vector2) -> String:
 	if not is_instance_valid(local_player):
@@ -4908,6 +6351,10 @@ func _request_nearest_monster_attack(screen_position: Vector2 = Vector2(-1.0, -1
 	var picked_id := _pick_monster_target_at_screen_position(screen_position)
 	if not picked_id.is_empty():
 		_set_monster_target(picked_id)
+	if _map_world_id() == "underworld_fengdu":
+		_request_fireball()
+		attack_repeat_remaining = 0.35
+		return
 	var target_id := picked_id
 	if target_id.is_empty() and monsters.has(selected_monster_id) and monster_targets.has(selected_monster_id):
 		target_id = selected_monster_id
@@ -4961,6 +6408,13 @@ func _process_held_monster_attack(delta: float) -> void:
 		return
 	var target_position: Vector3 = monster_targets[selected_monster_id]
 	var distance := _horizontal_distance_to_target(local_player.global_position, target_position)
+	if _map_world_id() == "underworld_fengdu":
+		if distance > 20.0:
+			attack_repeat_remaining = 0.25
+			return
+		_request_fireball()
+		attack_repeat_remaining = maxf(float(spell_cooldown_remaining.get("fireball", 0.0)), 0.35)
+		return
 	var attack_range := maxf(float(HHSession.world_snapshot.get("attack_range", 2.5)), 0.5)
 	if distance > attack_range + 0.2:
 		# Keep the target locked while the player closes the gap. Do not flood
@@ -4980,7 +6434,7 @@ func _process_held_monster_attack(delta: float) -> void:
 
 func _spell_display_name(spell_id: String) -> String:
 	match spell_id:
-		"fireball": return "幽冥磷火"
+		"fireball": return "五行鬼气" if _map_world_id() == "underworld_fengdu" else "幽冥磷火"
 		"ice_bolt": return "镇邪符"
 		"taunt": return "鬼门锁链"
 		"life_mend": return "养气归元"
@@ -5004,7 +6458,7 @@ func _spell_hotkey(spell_id: String) -> String:
 
 func _add_spell_hotbar_slot(grid: GridContainer, label: Label, accent: Color) -> void:
 	var slot := PanelContainer.new()
-	slot.custom_minimum_size = Vector2(72.0, 34.0)
+	slot.custom_minimum_size = Vector2(56.0, 46.0)
 	slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var slot_style := StyleBoxFlat.new()
 	slot_style.bg_color = Color("#111e2a", 0.96)
@@ -5016,10 +6470,10 @@ func _add_spell_hotbar_slot(grid: GridContainer, label: Label, accent: Color) ->
 	slot_style.content_margin_top = 3.0
 	slot_style.content_margin_bottom = 3.0
 	slot.add_theme_stylebox_override("panel", slot_style)
-	label.custom_minimum_size = Vector2(64.0, 26.0)
+	label.custom_minimum_size = Vector2(48.0, 38.0)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_font_size_override("font_size", 9)
 	slot.add_child(label)
 	grid.add_child(slot)
 
@@ -5031,21 +6485,23 @@ func _update_spell_cooldown_hud() -> void:
 			continue
 		var spell_key := _spell_hotkey(spell_id)
 		var spell_name := _spell_display_name(spell_id)
-		var compact_name := spell_name.substr(0, mini(2, spell_name.length()))
 		var spell_glyphs := {"fireball": "✦", "ice_bolt": "❄", "taunt": "⛓", "revive": "☯", "life_mend": "✚", "guardian_aegis": "◈", "purify": "✧"}
 		var glyph := str(spell_glyphs.get(spell_id, "◇"))
 		if spell_id in ["ice_bolt", "taunt"] and not _is_spell_known(spell_id):
-			label.text = glyph + " " + spell_key + " 未掌握"
+			label.text = glyph + "\n" + spell_key + "\n未掌握"
 			label.tooltip_text = spell_key + " · " + spell_name + "：未掌握（需技能典籍）"
 			label.add_theme_color_override("font_color", Color("#d69a78"))
 			continue
 		label.add_theme_color_override("font_color", Color("#e7b77a") if spell_id == "taunt" else Color("#c4d2df"))
 		var remaining := float(spell_cooldown_remaining.get(spell_id, 0.0))
-		label.text = glyph + " " + spell_key + " " + compact_name + (" %.0f秒" % remaining) if remaining > 0.0 else glyph + " " + spell_key + " " + compact_name + " 就绪"
+		label.text = glyph + "\n" + spell_key + "\n" + ("%.0f秒" % remaining if remaining > 0.0 else "就绪")
 		label.tooltip_text = spell_key + " · " + spell_name + ("：冷却 %.1f 秒" % remaining) if remaining > 0.0 else spell_key + " · " + spell_name + "：就绪"
 
 
 func _request_fireball() -> void:
+	if _map_world_id() == "underworld_fengdu" and int(HHSession.world_snapshot.get("mana", 0)) <= 0:
+		_show_notification("鬼力已耗尽，魂体正在涣散，暂时无法施展五行鬼气。", 3.0)
+		return
 	var network := HHSession.world_network
 	if network == null or not network.is_world_ready() or not is_instance_valid(local_player):
 		return
@@ -5059,11 +6515,17 @@ func _request_fireball() -> void:
 				nearest_distance = distance
 				target_id = str(monster_id)
 	if target_id.is_empty():
-		_show_notification("20 米内没有可施展幽冥磷火的目标。")
+		_show_notification("20 米内没有可施展" + _spell_display_name("fireball") + "的目标。")
 		return
+	_set_monster_target(target_id)
 	var error: Error = network.send_spell_cast("fireball", target_id)
 	if error != OK:
-		_show_notification("幽冥磷火请求发送失败：" + str(error))
+		_show_notification(_spell_display_name("fireball") + "请求发送失败：" + str(error))
+	elif _map_world_id() == "underworld_fengdu":
+		var soul_controller: Node = local_player.get_node_or_null("SoulFormVisualController")
+		if is_instance_valid(soul_controller) and soul_controller.has_method("get_element_color"):
+			pending_soul_projectile_color = soul_controller.call("get_element_color")
+			pending_soul_projectile_color_valid = true
 
 func _request_ice_bolt() -> void:
 	if not _is_spell_known("ice_bolt"):
@@ -5183,6 +6645,61 @@ func _request_taunt() -> void:
 	if error != OK:
 		_show_notification("嘲讽请求发送失败：" + str(error))
 
+func _set_elite_charge_visual(monster: Node3D, enabled: bool) -> void:
+	if not is_instance_valid(monster):
+		return
+	var charge := monster.get_node_or_null("EliteChargeTelegraph") as Node3D
+	if is_instance_valid(charge):
+		charge.visible = enabled
+		if enabled:
+			charge.scale = Vector3.ONE * 0.82
+			var rank := str(monster.get_meta("authoritative_rank", "normal"))
+			var accent: Color = monster.get_meta("boss_theme_accent", Color("#ffd46b")) if rank == "boss" else Color("#ffd46b")
+			var outer_ring := charge.get_node_or_null("OuterRing") as MeshInstance3D
+			if is_instance_valid(outer_ring) and outer_ring.material_override is StandardMaterial3D:
+				var charge_material := outer_ring.material_override as StandardMaterial3D
+				charge_material.albedo_color = Color(accent.r, accent.g, accent.b, 0.62)
+				charge_material.emission = accent
+				charge_material.emission_energy_multiplier = 2.8 if rank == "boss" else 1.5
+			var tween := create_tween()
+			tween.set_parallel(true)
+			tween.tween_property(charge, "scale", Vector3.ONE * 1.24, 0.42)
+			var material := charge.get_node_or_null("OuterRing") as MeshInstance3D
+			if is_instance_valid(material) and material.material_override is StandardMaterial3D:
+				tween.tween_property(material.material_override, "emission_energy_multiplier", 3.2, 0.42)
+
+
+func _spawn_boss_slam_shockwave(monster: Node3D) -> void:
+	if not is_instance_valid(monster):
+		return
+	var wave := MeshInstance3D.new()
+	wave.name = "BossSlamShockwave"
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.86
+	ring.outer_radius = 1.0
+	ring.rings = 36
+	ring.ring_segments = 10
+	wave.mesh = ring
+	var material := StandardMaterial3D.new()
+	var accent: Color = monster.get_meta("boss_theme_accent", Color("#ff6b4f"))
+	material.albedo_color = Color(accent.r, accent.g, accent.b, 0.78)
+	material.emission_enabled = true
+	material.emission = accent
+	material.emission_energy_multiplier = 4.0
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wave.material_override = material
+	add_child(wave)
+	wave.global_position = monster.global_position + Vector3.UP * 0.16
+	wave.scale = Vector3.ONE * 0.7
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(wave, "scale", Vector3.ONE * 6.0, 0.58)
+	tween.tween_property(material, "albedo_color:a", 0.0, 0.58)
+	tween.tween_property(material, "emission_energy_multiplier", 0.0, 0.58)
+	tween.chain().tween_callback(Callable(wave, "queue_free"))
+
+
 func _on_monster_action_event(event: Dictionary) -> void:
 	var attacker_id := str(event.get("source_entity_id", ""))
 	if attacker_id.is_empty() or not monsters.has(attacker_id):
@@ -5192,12 +6709,36 @@ func _on_monster_action_event(event: Dictionary) -> void:
 		return
 	var phase := str(event.get("phase", ""))
 	var attack_style := str(event.get("attack_style", "melee"))
+	var previous_attack_state: Dictionary = monster_attack_event_states.get(attacker_id, {})
+	var event_resolution := BossCombatPresentation.resolve_attack_event_state(previous_attack_state, event)
+	if not bool(event_resolution.get("accepted", false)):
+		return
+	monster_attack_event_states[attacker_id] = event_resolution.get("state", {})
+	var attacker_entity: Dictionary = monster_entities.get(attacker_id, {})
+	if BossCombatPresentation.is_authoritative_boss(attacker_entity) and phase in ["windup", "impact", "cancelled"]:
+		var boss_stats: Dictionary = boss_encounter_stats.get(attacker_id, {})
+		boss_stats = BossCombatPresentation.accumulate_boss_skill_event(boss_stats, attack_style, phase)
+		boss_encounter_stats[attacker_id] = boss_stats
+		if phase == "impact":
+			var skill_warning := BossCombatPresentation.build_attack_warning(
+				attacker_entity,
+				attack_style,
+				float(event.get("attack_radius", 0.0)),
+				int(event.get("windup_ms", 0)),
+				str(event.get("target_character_id", "")) == str(HHSession.world_snapshot.get("character_id", ""))
+			)
+			_record_boss_combat_event(attacker_id, "技能发动", str(skill_warning.get("title", attack_style)))
 	attacker.set_meta("attack_style", attack_style)
+	if BossCombatPresentation.is_authoritative_boss(attacker_entity) and phase in ["windup", "impact", "cancelled"]:
+		var boss_aura := attacker.get_node_or_null("BossArenaAura") as Node3D
+		if is_instance_valid(boss_aura):
+			var boss_theme_id := str(boss_aura.get_meta("theme_id", "neutral"))
+			BossArenaVisualBuilder.play_skill_event(boss_aura, boss_theme_id, attack_style, phase, float(event.get("attack_radius", 0.0)))
 	if attack_style == "heavy_slam":
 		attacker.set_meta("attack_radius", maxf(float(event.get("attack_radius", 3.6)), 0.5))
 	if phase == "windup":
 		attacker.set_meta("attack_phase", "windup")
-		_play_model_animation_action(attacker, "attack")
+		attacker.set_meta("attack_animation_sync", "server_phase")
 		# Heavy slam is a ground-targeted area attack centered on the monster.
 		# Its expanding SlamTelegraph is the authoritative danger zone; a ring
 		# under the selected victim would incorrectly imply single-target damage.
@@ -5205,9 +6746,25 @@ func _on_monster_action_event(event: Dictionary) -> void:
 			_set_incoming_attack_telegraph(attack_style, true, attacker_id)
 		if attack_style == "heavy_slam":
 			_set_iron_slam_telegraph(attacker, true)
+		_set_elite_charge_visual(attacker, str(attacker.get_meta("authoritative_rank", "normal")) in ["elite", "boss"])
 		if attack_style == "soul_bolt" or attack_style == "frost_bolt" or attack_style == "poison_bolt":
 			_set_elemental_telegraph(attacker, true, attack_style)
-		var windup := maxf(float(event.get("windup_ms", 520)) / 1000.0, 0.1)
+		var windup_ms := int(event.get("windup_ms", 520))
+		var windup := maxf(float(windup_ms) / 1000.0, 0.1)
+		if str(attacker.get_meta("authoritative_rank", "normal")) == "boss":
+			var boss_entity: Dictionary = monster_entities.get(attacker_id, {})
+			var attack_warning := BossCombatPresentation.build_attack_warning(
+				boss_entity,
+				attack_style,
+				float(event.get("attack_radius", 0.0)),
+				windup_ms,
+				str(event.get("target_character_id", "")) == str(HHSession.world_snapshot.get("character_id", ""))
+			)
+			var warning_detail := str(attack_warning.get("detail", ""))
+			if str(attack_warning.get("shape", "")) == "area":
+				warning_detail += " · 半径 %.1f 米" % float(attack_warning.get("radius", 0.0))
+			warning_detail += " · 预警 %.1f 秒" % windup
+			_show_boss_event_banner("首领蓄力 · " + str(attack_warning.get("title", "危险攻击")), warning_detail, attack_warning.get("accent", Color("#c65d55")), minf(windup + 0.8, 3.5))
 		attacker.set_meta("attack_phase_duration", windup)
 		attacker.set_meta("attack_phase_time", windup)
 		attacker.set_meta("attack_recovery_duration", maxf(float(event.get("recovery_ms", 420)) / 1000.0, 0.1))
@@ -5219,6 +6776,7 @@ func _on_monster_action_event(event: Dictionary) -> void:
 		if attack_style != "heavy_slam":
 			_set_incoming_attack_telegraph(attack_style, false, attacker_id)
 		_set_iron_slam_telegraph(attacker, false)
+		_set_elite_charge_visual(attacker, false)
 		_set_elemental_telegraph(attacker, false, attack_style)
 	elif phase == "impact":
 		var impact_cue := "heavy_hit" if attack_style == "heavy_slam" else "monster_attack"
@@ -5230,9 +6788,12 @@ func _on_monster_action_event(event: Dictionary) -> void:
 		if attack_style != "heavy_slam":
 			_set_incoming_attack_telegraph(attack_style, false, attacker_id)
 		attacker.set_meta("attack_phase_time", 0.2)
+		_set_elite_charge_visual(attacker, false)
 		if attack_style == "heavy_slam":
 			_set_iron_slam_telegraph(attacker, false)
 			_spawn_iron_slam_impact_visual(attacker, float(attacker.get_meta("attack_radius", 3.6)))
+			if str(attacker.get_meta("authoritative_rank", "normal")) == "boss":
+				_spawn_boss_slam_shockwave(attacker)
 		if attack_style == "soul_bolt" or attack_style == "poison_bolt" or attack_style == "frost_bolt":
 			_set_elemental_telegraph(attacker, false)
 			if str(event.get("target_character_id", "")) == str(HHSession.world_snapshot.get("character_id", "")):
@@ -5257,8 +6818,8 @@ func _clear_all_incoming_attack_warnings() -> void:
 	var marker := local_player.get_node_or_null("IncomingAttackTelegraph") as MeshInstance3D
 	if not is_instance_valid(marker):
 		return
-	var active_tween: Variant = marker.get_meta("pulse_tween") if marker.has_meta("pulse_tween") else null
-	if active_tween is Tween and (active_tween as Tween).is_running():
+	var active_tween: Variant = marker.get_meta("pulse_tween", null)
+	if active_tween is Tween and is_instance_valid(active_tween) and (active_tween as Tween).is_running():
 		(active_tween as Tween).kill()
 	marker.visible = false
 	marker.scale = Vector3.ONE
@@ -5280,11 +6841,18 @@ func _set_elemental_telegraph(monster: Node3D, enabled: bool, attack_style: Stri
 					tint = Color("#9be66b")
 				"soul_bolt":
 					tint = Color("#c18aff")
-			material.albedo_color = Color(tint.r, tint.g, tint.b, 0.34)
+			var rank := str(monster.get_meta("authoritative_rank", "normal"))
+			if rank == "boss":
+				var boss_accent: Color = monster.get_meta("boss_theme_accent", tint)
+				tint = tint.lerp(boss_accent, 0.48)
+			var alpha := 0.48 if rank == "boss" else 0.40 if rank == "elite" else 0.34
+			material.albedo_color = Color(tint.r, tint.g, tint.b, alpha)
 			material.emission = tint
-			material.emission_energy_multiplier = 1.6
-		var previous_tween: Variant = telegraph.get_meta("pulse_tween") if telegraph.has_meta("pulse_tween") else null
-		if previous_tween is Tween and (previous_tween as Tween).is_running():
+			material.emission_energy_multiplier = 2.8 if rank == "boss" else 2.1 if rank == "elite" else 1.6
+		var rank_scale := 1.22 if str(monster.get_meta("authoritative_rank", "normal")) == "boss" else 1.08 if str(monster.get_meta("authoritative_rank", "normal")) == "elite" else 1.0
+		telegraph.scale = Vector3.ONE * rank_scale
+		var previous_tween: Variant = telegraph.get_meta("pulse_tween", null)
+		if previous_tween is Tween and is_instance_valid(previous_tween) and (previous_tween as Tween).is_running():
 			(previous_tween as Tween).kill()
 		telegraph.scale = Vector3.ONE * 0.88
 		var tween := create_tween()
@@ -5293,8 +6861,8 @@ func _set_elemental_telegraph(monster: Node3D, enabled: bool, attack_style: Stri
 		tween.tween_property(telegraph, "scale", Vector3.ONE * 0.88, 0.32)
 		telegraph.set_meta("pulse_tween", tween)
 	else:
-		var active_tween: Variant = telegraph.get_meta("pulse_tween") if telegraph.has_meta("pulse_tween") else null
-		if active_tween is Tween and active_tween.is_running():
+		var active_tween: Variant = telegraph.get_meta("pulse_tween", null)
+		if active_tween is Tween and is_instance_valid(active_tween) and active_tween.is_running():
 			(active_tween as Tween).kill()
 		telegraph.scale = Vector3.ONE
 
@@ -5311,8 +6879,8 @@ func _set_incoming_attack_telegraph(attack_style: String, enabled: bool, source_
 	var marker := local_player.get_node_or_null("IncomingAttackTelegraph") as MeshInstance3D
 	if active_sources.is_empty():
 		if marker != null:
-			var old_tween: Variant = marker.get_meta("pulse_tween") if marker.has_meta("pulse_tween") else null
-			if old_tween is Tween and (old_tween as Tween).is_running():
+			var old_tween: Variant = marker.get_meta("pulse_tween", null)
+			if old_tween is Tween and is_instance_valid(old_tween) and (old_tween as Tween).is_running():
 				(old_tween as Tween).kill()
 			marker.visible = false
 			marker.scale = Vector3.ONE
@@ -5362,8 +6930,8 @@ func _set_incoming_attack_telegraph(attack_style: String, enabled: bool, source_
 	material.emission = tint
 	material.emission_energy_multiplier = 2.6
 	marker.visible = true
-	var previous_tween: Variant = marker.get_meta("pulse_tween") if marker.has_meta("pulse_tween") else null
-	if previous_tween is Tween and (previous_tween as Tween).is_running():
+	var previous_tween: Variant = marker.get_meta("pulse_tween", null)
+	if previous_tween is Tween and is_instance_valid(previous_tween) and (previous_tween as Tween).is_running():
 		(previous_tween as Tween).kill()
 	marker.scale = Vector3.ONE * 0.86
 	var tween := create_tween()
@@ -5383,8 +6951,11 @@ func _set_iron_slam_telegraph(monster: Node3D, enabled: bool) -> void:
 		telegraph.scale = Vector3.ONE * (radius / parent_scale)
 		var material := telegraph.material_override as StandardMaterial3D
 		if material != null:
-			material.albedo_color.a = 0.34
-			material.emission_energy_multiplier = 1.2
+			var rank := str(monster.get_meta("authoritative_rank", "normal"))
+			var accent: Color = monster.get_meta("boss_theme_accent", Color("#ff6547"))
+			material.albedo_color = Color(accent.r, accent.g, accent.b, 0.42 if rank == "boss" else 0.34)
+			material.emission = accent if rank == "boss" else Color("#ff3f2d")
+			material.emission_energy_multiplier = 2.0 if rank == "boss" else 1.2
 
 func _spawn_iron_slam_impact_visual(monster: Node3D, radius: float) -> void:
 	var ring := MeshInstance3D.new()
@@ -5396,10 +6967,12 @@ func _spawn_iron_slam_impact_visual(monster: Node3D, radius: float) -> void:
 	torus.ring_segments = 8
 	ring.mesh = torus
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("#ff7048", 0.82)
+	var rank := str(monster.get_meta("authoritative_rank", "normal"))
+	var accent: Color = monster.get_meta("boss_theme_accent", Color("#ff7048")) if rank == "boss" else Color("#ff7048")
+	material.albedo_color = Color(accent.r, accent.g, accent.b, 0.82)
 	material.emission_enabled = true
-	material.emission = Color("#ff4f32")
-	material.emission_energy_multiplier = 2.4
+	material.emission = accent if rank == "boss" else Color("#ff4f32")
+	material.emission_energy_multiplier = 3.0 if rank == "boss" else 2.4
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ring.material_override = material
@@ -5675,6 +7248,71 @@ func _show_ghost_gate_chain_effect(target_entity_id: String) -> void:
 		effect.queue_free()
 
 
+func _spawn_five_element_hit_burst(world_position: Vector3, tint: Color) -> void:
+	var effect := Node3D.new()
+	effect.name = "FiveElementGhostQiImpact"
+	add_child(effect)
+	effect.global_position = world_position
+	var particles := GPUParticles3D.new()
+	particles.name = "ElementalSoulBurst"
+	particles.amount = 34
+	particles.lifetime = 0.72
+	particles.one_shot = true
+	particles.explosiveness = 0.92
+	particles.randomness = 0.82
+	var process_material := ParticleProcessMaterial.new()
+	process_material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	process_material.emission_sphere_radius = 0.12
+	process_material.direction = Vector3(0.0, 1.0, 0.0)
+	process_material.spread = 180.0
+	process_material.initial_velocity_min = 1.6
+	process_material.initial_velocity_max = 4.2
+	process_material.gravity = Vector3(0.0, -2.4, 0.0)
+	process_material.scale_min = 0.045
+	process_material.scale_max = 0.12
+	process_material.color = Color(tint.r, tint.g, tint.b, 0.92)
+	particles.process_material = process_material
+	var spark_mesh := SphereMesh.new()
+	spark_mesh.radius = 0.045
+	spark_mesh.height = 0.09
+	spark_mesh.radial_segments = 6
+	spark_mesh.rings = 3
+	var spark_material := StandardMaterial3D.new()
+	spark_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spark_material.albedo_color = Color(tint.r, tint.g, tint.b, 0.95)
+	spark_material.emission_enabled = true
+	spark_material.emission = tint
+	spark_material.emission_energy_multiplier = 2.2
+	spark_mesh.material = spark_material
+	particles.draw_pass_1 = spark_mesh
+	effect.add_child(particles)
+	particles.emitting = true
+	var ring := MeshInstance3D.new()
+	ring.name = "ElementalImpactRing"
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.34
+	ring_mesh.outer_radius = 0.42
+	ring_mesh.rings = 24
+	ring_mesh.ring_segments = 8
+	ring.mesh = ring_mesh
+	ring.position.y = 0.12
+	ring.rotation.x = PI * 0.5
+	var ring_material := StandardMaterial3D.new()
+	ring_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_material.albedo_color = Color(tint.r, tint.g, tint.b, 0.82)
+	ring_material.emission_enabled = true
+	ring_material.emission = tint
+	ring_material.emission_energy_multiplier = 1.8
+	ring.material_override = ring_material
+	effect.add_child(ring)
+	var burst_tween := create_tween()
+	burst_tween.set_parallel(true)
+	burst_tween.tween_property(ring, "scale", Vector3.ONE * 2.6, 0.48).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	burst_tween.tween_property(ring_material, "albedo_color:a", 0.0, 0.48)
+	get_tree().create_timer(0.9).timeout.connect(effect.queue_free)
+
+
 func _on_combat_event(event: Dictionary) -> void:
 	var action := str(event.get("action", ""))
 	# Attack rejection is a first-class response. Previously it fell through
@@ -5691,6 +7329,22 @@ func _on_combat_event(event: Dictionary) -> void:
 			if is_instance_valid(target_info_label) and not selected_monster_id.is_empty():
 				target_info_label.text = target_info_label.text.split("\n攻击指令已发送")[0] + "\n" + rejection_reason
 			return
+	if action == "hell_gate_teleport":
+		var accepted := bool(event.get("accepted", false))
+		var pending := bool(event.get("pending", false))
+		if pending:
+			hell_gate_teleport_pending = true
+			_show_notification(str(event.get("message", "引渡阵正在运转……")), 2.5)
+		else:
+			hell_gate_teleport_pending = false
+			if accepted:
+				_request_wallet()
+				HHAudio.play_ui("npc_interact", 0.9)
+				_show_notification(str(event.get("message", "引渡完成，已抵达十八狱镇狱门外。")), 4.0)
+			else:
+				_request_wallet()
+				_show_notification(str(event.get("reason", "引渡失败，请稍后重试。")), 3.5)
+		return
 	if action == "hell_trial_soul_rescue":
 		var rescue_snapshot: Variant = event.get("hell_trial", {})
 		if rescue_snapshot is Dictionary and not rescue_snapshot.is_empty():
@@ -5708,19 +7362,24 @@ func _on_combat_event(event: Dictionary) -> void:
 			var hazard_trial := hell_trial_runtime_data.duplicate(true)
 			hazard_trial["hazard"] = event.duplicate(true)
 			_render_hell_trial_hud(hazard_trial)
+		_apply_hell_hazard_visual_event(event)
 		var hazard_phase := str(event.get("phase", ""))
 		var hazard_label := str(event.get("phase_label", "刑具状态变化"))
+		var hazard_floor := int(event.get("floor", 0))
+		var floor_prefix := "第 %02d 层 · " % hazard_floor if hazard_floor > 0 else ""
 		if hazard_phase == "warning":
 			HHAudio.play_ui("warning", 1.0)
-			_show_notification("第二层 · " + hazard_label, 3.2)
+			_show_notification(floor_prefix + hazard_label, 3.2)
 		elif hazard_phase == "active":
 			HHAudio.play_ui("warning", 0.75)
-			_show_notification("第二层 · " + hazard_label, 2.4)
+			_show_notification(floor_prefix + hazard_label, 2.4)
 		else:
-			_show_notification("第二层 · " + hazard_label, 2.2)
+			_show_notification(floor_prefix + hazard_label, 2.2)
 		return
 	if action == "hell_trial_hazard_hit":
-		_show_notification("被断缘剪刃击中，受到 %d 点伤害！" % int(event.get("damage", 0)), 2.5)
+		var hit_style := str(event.get("attack_style", ""))
+		var hit_name := "刀山飞刃" if hit_style == "blade_sweep" else ("蒸汽喷发" if hit_style == "steam_burst" else "断缘剪刃")
+		_show_notification("被%s击中，受到 %d 点伤害！" % [hit_name, int(event.get("damage", 0))], 2.5)
 		return
 	if action == "hell_trial_wave_transition":
 		HHAudio.play_ui("warning", 0.9)
@@ -5814,6 +7473,22 @@ func _on_combat_event(event: Dictionary) -> void:
 		_show_ghost_gate_chain_effect(str(event.get("target_entity_id", "")))
 		_show_notification(binder + " 施展鬼门锁链，目标被短暂定身并转向攻击他！", 2.8)
 		return
+	if str(event.get("action", "")) == "soul_pool_restored":
+		var restored_character_id := str(event.get("character_id", ""))
+		if restored_character_id == str(HHSession.world_snapshot.get("character_id", "")):
+			HHSession.world_snapshot["health"] = int(event.get("health", HHSession.world_snapshot.get("health", 0)))
+			HHSession.world_snapshot["max_health"] = int(event.get("max_health", HHSession.world_snapshot.get("max_health", 100)))
+			HHSession.world_snapshot["mana"] = int(event.get("mana", HHSession.world_snapshot.get("mana", 0)))
+			HHSession.world_snapshot["max_mana"] = int(event.get("max_mana", HHSession.world_snapshot.get("max_mana", 0)))
+			_update_vitals(int(HHSession.world_snapshot["health"]), int(HHSession.world_snapshot["max_health"]))
+			_update_mana_vitals(int(HHSession.world_snapshot["mana"]), int(HHSession.world_snapshot["max_mana"]))
+			_update_compact_hud()
+			_spawn_soul_pool_restore_numbers(
+				int(event.get("health_restored", 0)),
+				int(event.get("mana_restored", 0)))
+			if bool(event.get("entered_zone", false)):
+				_show_notification("幽冥魂池灵气涌动，正在缓慢恢复生命力与鬼力。", 3.2)
+		return
 	if str(event.get("action", "")) == "player_healed":
 		var healed_id := str(event.get("character_id", ""))
 		if healed_id == str(HHSession.world_snapshot.get("character_id", "")):
@@ -5843,6 +7518,7 @@ func _on_combat_event(event: Dictionary) -> void:
 			HHSession.world_snapshot["mana"] = int(event.get("mana", HHSession.world_snapshot.get("mana", 0)))
 			HHSession.world_snapshot["max_mana"] = int(event.get("max_mana", HHSession.world_snapshot.get("max_mana", 0)))
 			_update_vitals(int(HHSession.world_snapshot["health"]), int(HHSession.world_snapshot["max_health"]))
+			_update_mana_vitals(int(HHSession.world_snapshot["mana"]), int(HHSession.world_snapshot["max_mana"]))
 			if is_instance_valid(death_panel):
 				death_panel.visible = false
 			if is_instance_valid(respawn_button):
@@ -5876,6 +7552,17 @@ func _on_combat_event(event: Dictionary) -> void:
 			return
 		var monster_name := str(event.get("monster_name", "怪物"))
 		var monster_level := int(event.get("monster_level", 0))
+		var settlement_rank_data := event.duplicate(true)
+		if monster_entities.has(fallen_id):
+			var settled_entity: Dictionary = monster_entities[fallen_id]
+			for rank_key in ["is_boss", "is_elite", "rarity", "rank", "monster_rank"]:
+				if not settlement_rank_data.has(rank_key) and settled_entity.has(rank_key):
+					settlement_rank_data[rank_key] = settled_entity[rank_key]
+		if not settlement_rank_data.has("name"):
+			settlement_rank_data["name"] = monster_name
+		var boss_settlement := BossCombatPresentation.is_authoritative_boss(settlement_rank_data)
+		if boss_settlement:
+			_record_boss_combat_event(fallen_id, "讨伐完成", monster_name)
 		var reward_parts: Array[String] = []
 		var settled_experience := int(event.get("experience", 0))
 		var settled_cultivation := int(event.get("cultivation", 0))
@@ -5889,7 +7576,7 @@ func _on_combat_event(event: Dictionary) -> void:
 			reward_parts.append("冥币 +" + str(settled_ghost_cash))
 		if settled_nether_stone > 0:
 			reward_parts.append("冥石 +" + str(settled_nether_stone))
-		var reward_text := ("参与击败 " if bool(event.get("contribution_only", false)) else "击败 ") + monster_name
+		var reward_text := ("★ 首领讨伐完成 · " if boss_settlement else "") + ("参与击败 " if bool(event.get("contribution_only", false)) else "击败 ") + monster_name
 		if monster_level > 0:
 			reward_text += "（Lv." + str(monster_level) + "）"
 		if reward_parts.is_empty():
@@ -5911,6 +7598,13 @@ func _on_combat_event(event: Dictionary) -> void:
 			reward_text += " · 掉落：" + "、".join(PackedStringArray(drop_parts)) + "（按 E 拾取）"
 		elif not bool(event.get("contribution_only", false)):
 			reward_text += " · 未掉落装备或材料"
+		if boss_settlement:
+			var boss_theme := BossCombatPresentation.get_theme_profile(settlement_rank_data)
+			var boss_stats: Dictionary = boss_encounter_stats.get(fallen_id, {})
+			var settlement_stats := BossCombatPresentation.build_settlement_stats(boss_stats, Time.get_ticks_msec())
+			_show_boss_event_banner("首领讨伐完成", reward_text, boss_theme.get("accent", Color("#d7ad6b")), 5.0)
+			_show_boss_settlement_panel(monster_name, monster_level, settlement_stats, reward_text, boss_theme.get("accent", Color("#d7ad6b")), bool(event.get("contribution_only", false)))
+			boss_encounter_stats.erase(fallen_id)
 		_show_notification(reward_text, 6.0)
 		_append_chat_line("[系统] " + reward_text, "system")
 		_refresh_reward_status_later()
@@ -5927,8 +7621,7 @@ func _on_combat_event(event: Dictionary) -> void:
 				HHSession.world_snapshot[stat_key] = event[stat_key]
 		attack_repeat_interval = clampf(float(HHSession.world_snapshot.get("attack_interval_ms", 1200)) / 1000.0, 0.45, 3.0)
 		_update_vitals(int(HHSession.world_snapshot["health"]), int(HHSession.world_snapshot["max_health"]))
-		if is_instance_valid(mana_label):
-			mana_label.text = "灵力  " + str(int(HHSession.world_snapshot["mana"])) + " / " + str(int(HHSession.world_snapshot["max_mana"]))
+		_update_mana_vitals(int(HHSession.world_snapshot["mana"]), int(HHSession.world_snapshot["max_mana"]))
 		_update_compact_hud()
 		inventory_status.text = "装备属性已同步。"
 		_refresh_inventory()
@@ -5947,8 +7640,7 @@ func _on_combat_event(event: Dictionary) -> void:
 			HHSession.world_snapshot["mana"] = int(event.get("mana", HHSession.world_snapshot.get("mana", 0)))
 			HHSession.world_snapshot["max_mana"] = int(event.get("max_mana", HHSession.world_snapshot.get("max_mana", 0)))
 			_update_vitals(int(HHSession.world_snapshot["health"]), int(HHSession.world_snapshot["max_health"]))
-			if is_instance_valid(mana_label):
-				mana_label.text = "灵力  " + str(int(HHSession.world_snapshot["mana"])) + " / " + str(int(HHSession.world_snapshot["max_mana"]))
+			_update_mana_vitals(int(HHSession.world_snapshot["mana"]), int(HHSession.world_snapshot["max_mana"]))
 			_update_compact_hud()
 			if bool(event.get("applied", true)):
 				_show_notification("消耗品使用成功：生命 +" + str(int(event.get("health_restored", 0))) + "，灵力 +" + str(int(event.get("mana_restored", 0))))
@@ -5990,15 +7682,16 @@ func _on_combat_event(event: Dictionary) -> void:
 			HHSession.world_snapshot["mana"] = int(event.get("mana", 0))
 		if event.has("max_mana"):
 			HHSession.world_snapshot["max_mana"] = int(event.get("max_mana", 0))
-		if is_instance_valid(mana_label):
-			mana_label.text = "灵力  " + str(int(HHSession.world_snapshot.get("mana", 0))) + " / " + str(int(HHSession.world_snapshot.get("max_mana", 0)))
+		_update_mana_vitals(int(HHSession.world_snapshot.get("mana", 0)), int(HHSession.world_snapshot.get("max_mana", 0)))
 		_update_compact_hud()
 		var spell_id := str(event.get("spell_id", ""))
-		var spell_name := str(event.get("display_name", _spell_display_name(spell_id)))
+		var spell_name := _spell_display_name(spell_id) if _map_world_id() == "underworld_fengdu" and spell_id == "fireball" else str(event.get("display_name", _spell_display_name(spell_id)))
 		# Mirror the server: cooldown starts on successful release, not when
 		# the cast begins. An interrupted cast refunds mana and remains ready.
 		if bool(event.get("accepted", false)) and str(event.get("phase", "")) in ["released", "channeling"] and spell_cooldown_remaining.has(spell_id):
 			spell_cooldown_remaining[spell_id] = maxf(float(event.get("cooldown_ms", 0)) / 1000.0, 0.0)
+			if _map_world_id() == "underworld_fengdu" and spell_id == "fireball" and attack_button_held:
+				attack_repeat_remaining = maxf(spell_cooldown_remaining[spell_id], 0.2)
 			_update_spell_cooldown_hud()
 		elif not bool(event.get("accepted", false)) and spell_id in ["taunt", "revive", "life_mend", "guardian_aegis", "purify"] and int(event.get("cooldown_ms", 0)) > 0:
 			# The server returns remaining cooldown on a rejected recast.
@@ -6012,7 +7705,11 @@ func _on_combat_event(event: Dictionary) -> void:
 			_start_revive_channel_ui("正在救援倒地玩家", int(event.get("duration_ms", 5000)))
 			_show_notification("正在施展回魂术：保持原地 5 秒，受到攻击或移动会中断。", 5.0)
 		elif str(event.get("phase", "")) == "casting":
-			_show_notification("正在凝聚" + spell_name + " · 灵力 -" + str(int(event.get("mana_cost", 18))), 1.5)
+			if _map_world_id() == "underworld_fengdu" and attack_button_held:
+				attack_repeat_remaining = maxf(float(event.get("duration_ms", 650)) / 1000.0, 0.5)
+			if _map_world_id() == "underworld_fengdu" and spell_id == "fireball" and is_instance_valid(local_player) and local_player.has_method("play_ghost_cast_animation"):
+				local_player.call("play_ghost_cast_animation")
+			_show_notification("正在凝聚" + spell_name + " · " + ("鬼力 -" if _map_world_id() == "underworld_fengdu" else "灵力 -") + str(int(event.get("mana_cost", 18))), 1.5)
 		elif str(event.get("phase", "")) == "released":
 			HHAudio.play_combat("spell", 1.0 if spell_id == "fireball" else 0.92)
 			if spell_id == "revive":
@@ -6076,7 +7773,10 @@ func _on_combat_event(event: Dictionary) -> void:
 				_set_monster_burn_visual(visual_target, visual_burn_remaining > 0.0)
 			if str(event.get("status_effect", "")) == "freeze":
 				_set_monster_freeze_visual(visual_target, true)
-			visual_target.set_meta("hit_reaction_time", 0.24)
+			var visual_rank_profile := MonsterAnimationDriver.get_rank_profile(str(visual_target.get_meta("authoritative_rank", "normal")))
+			var visual_hit_duration := float(visual_rank_profile.get("hit_duration", 0.24))
+			visual_target.set_meta("hit_reaction_duration", visual_hit_duration)
+			visual_target.set_meta("hit_reaction_time", visual_hit_duration)
 			# Nearby observers receive the same authoritative monster HP as the
 			# attacker. Keep their nameplate and selected-target HUD in sync too.
 			if event.has("health") or event.has("max_health"):
@@ -6174,14 +7874,37 @@ func _on_combat_event(event: Dictionary) -> void:
 			hit_monster.set_meta("burn_visual_remaining", 0.0)
 			_set_monster_burn_visual(hit_monster, false)
 			_set_monster_freeze_visual(hit_monster, false)
-		hit_monster.set_meta("hit_reaction_time", 0.24)
+		var hit_rank_profile := MonsterAnimationDriver.get_rank_profile(str(hit_monster.get_meta("authoritative_rank", "normal")))
+		var hit_reaction_duration := float(hit_rank_profile.get("hit_duration", 0.24))
+		hit_monster.set_meta("hit_reaction_duration", hit_reaction_duration)
+		hit_monster.set_meta("hit_reaction_time", hit_reaction_duration)
 		_play_model_animation_action(hit_monster, "hit")
 		_spawn_monster_hit_visual(hit_monster, bool(event.get("critical", false)))
 		if bool(event.get("defeated", false)):
 			_begin_monster_death_visual(hit_monster)
 	var damage := int(event.get("damage", 0))
+	var boss_hit_id := str(event.get("target_entity_id", ""))
+	var boss_hit_data: Dictionary = monster_entities.get(boss_hit_id, {}).duplicate(true)
+	for rank_key in ["is_boss", "rarity", "rank", "monster_rank"]:
+		if not boss_hit_data.has(rank_key) and event.has(rank_key):
+			boss_hit_data[rank_key] = event[rank_key]
+	if not boss_hit_id.is_empty() and BossCombatPresentation.is_authoritative_boss(boss_hit_data) and damage > 0:
+		var boss_stats: Dictionary = boss_encounter_stats.get(boss_hit_id, {})
+		boss_stats = BossCombatPresentation.accumulate_boss_hit(
+			boss_stats,
+			damage,
+			bool(event.get("critical", false)),
+			str(event.get("source", "melee")),
+			Time.get_ticks_msec()
+		)
+		boss_encounter_stats[boss_hit_id] = boss_stats
 	combat_damage_dealt += maxi(damage, 0)
 	var damage_source := str(event.get("source", "melee"))
+	var projectile_type := str(event.get("projectile_type", ""))
+	if damage > 0 and _map_world_id() == "underworld_fengdu" and (projectile_type == "nether_phosphor" or damage_source == "projectile"):
+		var impact_monster := monsters.get(boss_hit_id) as Node3D
+		if is_instance_valid(impact_monster):
+			_spawn_five_element_hit_burst(impact_monster.global_position + Vector3(0.0, 0.85, 0.0), _resolve_soul_projectile_color(event))
 	if damage_source == "status_effect":
 		combat_effect_damage += maxi(damage, 0)
 	elif damage_source == "projectile" or not str(event.get("projectile_type", "")).is_empty():
@@ -6251,7 +7974,6 @@ func _on_combat_event(event: Dictionary) -> void:
 		if not bool(event.get("settlement_pending", false)):
 			_refresh_reward_status_later()
 	else:
-		var projectile_type := str(event.get("projectile_type", ""))
 		var hit_prefix := "幽冥磷火命中 " if projectile_type == "nether_phosphor" else ("镇邪符命中 " if projectile_type == "suppressing_talisman" else "命中 ")
 		var hit_suffix := " · 目标被冻结" if str(event.get("status_effect", "")) == "freeze" else (" · 目标减速" if str(event.get("status_effect", "")) == "slow" else "")
 		_show_notification(hit_prefix + monster_name + " · 造成 " + str(damage) + " 点伤害" + hit_suffix)
@@ -6261,8 +7983,14 @@ func _spawn_monster_hit_visual(monster: Node3D, critical: bool) -> void:
 	if not is_instance_valid(monster):
 		return
 	var archetype := str(monster.get_meta("visual_archetype", ""))
+	var rank := str(monster.get_meta("authoritative_rank", "normal"))
+	var hit_profile := BossCombatPresentation.get_hit_profile(rank)
 	var tint := Color("#ffdf9a")
-	if archetype == "frost_soul":
+	if rank == "boss":
+		tint = Color("#ff594b")
+	elif rank == "elite":
+		tint = Color("#ffd36e")
+	elif archetype == "frost_soul":
 		tint = Color("#9ceaff")
 	elif archetype == "fire_soul":
 		tint = Color("#ff9b55")
@@ -6273,7 +8001,7 @@ func _spawn_monster_hit_visual(monster: Node3D, critical: bool) -> void:
 	var flash := MeshInstance3D.new()
 	flash.name = "MonsterHitFlash"
 	var mesh := SphereMesh.new()
-	mesh.radius = 0.20 if critical else 0.14
+	mesh.radius = float(hit_profile.get("flash_radius", 0.14)) * (1.15 if critical else 1.0)
 	mesh.height = mesh.radius * 2.0
 	mesh.radial_segments = 16
 	mesh.rings = 8
@@ -6282,16 +8010,16 @@ func _spawn_monster_hit_visual(monster: Node3D, critical: bool) -> void:
 	material.albedo_color = tint
 	material.emission_enabled = true
 	material.emission = tint
-	material.emission_energy_multiplier = 2.8 if critical else 1.8
+	material.emission_energy_multiplier = float(hit_profile.get("emission", 1.8)) * (1.15 if critical else 1.0)
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	flash.material_override = material
 	add_child(flash)
 	flash.global_position = monster.global_position + Vector3(0.0, 1.0, 0.0)
 	var tween := create_tween()
 	tween.set_parallel(true)
-	tween.tween_property(flash, "scale", Vector3.ONE * (2.8 if critical else 2.0), 0.26)
-	tween.tween_property(material, "albedo_color:a", 0.0, 0.26)
-	tween.tween_property(material, "emission_energy_multiplier", 0.0, 0.26)
+	tween.tween_property(flash, "scale", Vector3.ONE * float(hit_profile.get("flash_scale", 2.0)) * (1.12 if critical else 1.0), float(hit_profile.get("duration", 0.26)))
+	tween.tween_property(material, "albedo_color:a", 0.0, float(hit_profile.get("duration", 0.26)))
+	tween.tween_property(material, "emission_energy_multiplier", 0.0, float(hit_profile.get("duration", 0.26)))
 	tween.chain().tween_callback(Callable(flash, "queue_free"))
 
 	# A ground-plane shock ring makes a successful melee hit readable even
@@ -6316,9 +8044,9 @@ func _spawn_monster_hit_visual(monster: Node3D, critical: bool) -> void:
 	impact_ring.global_position = monster.global_position + Vector3.UP * 0.12
 	var ring_tween := create_tween()
 	ring_tween.set_parallel(true)
-	ring_tween.tween_property(impact_ring, "scale", Vector3.ONE * (3.4 if critical else 2.6), 0.30)
-	ring_tween.tween_property(ring_material, "albedo_color:a", 0.0, 0.30)
-	ring_tween.tween_property(ring_material, "emission_energy_multiplier", 0.0, 0.30)
+	ring_tween.tween_property(impact_ring, "scale", Vector3.ONE * float(hit_profile.get("ring_scale", 2.6)) * (1.12 if critical else 1.0), float(hit_profile.get("duration", 0.30)))
+	ring_tween.tween_property(ring_material, "albedo_color:a", 0.0, float(hit_profile.get("duration", 0.30)))
+	ring_tween.tween_property(ring_material, "emission_energy_multiplier", 0.0, float(hit_profile.get("duration", 0.30)))
 	ring_tween.chain().tween_callback(Callable(impact_ring, "queue_free"))
 
 func _spawn_combat_number(amount: int, incoming: bool, critical: bool, target_entity_id: String = "") -> void:
@@ -6364,6 +8092,45 @@ func _spawn_combat_number(amount: int, incoming: bool, critical: bool, target_en
 	var label_id := str(label.get_instance_id())
 	floating_combat_labels[label_id] = label
 	floating_combat_lifetimes[label_id] = 1.0 if critical else 0.82
+
+func _spawn_soul_pool_restore_numbers(health_amount: int, mana_amount: int) -> void:
+	if not is_instance_valid(local_player):
+		return
+	var entries: Array[Dictionary] = []
+	if health_amount > 0:
+		entries.append({"text": "生命 +" + str(health_amount), "color": Color("#75f0a5"), "offset": -0.22})
+	if mana_amount > 0:
+		entries.append({"text": "鬼力 +" + str(mana_amount), "color": Color("#8bc8ff"), "offset": 0.22})
+	for entry in entries:
+		while floating_combat_labels.size() >= 24:
+			var oldest_id := ""
+			var oldest_lifetime := INF
+			for existing_id in floating_combat_lifetimes:
+				var remaining := float(floating_combat_lifetimes[existing_id])
+				if remaining < oldest_lifetime:
+					oldest_lifetime = remaining
+					oldest_id = str(existing_id)
+			if oldest_id.is_empty():
+				break
+			var oldest_label := floating_combat_labels.get(oldest_id) as Label3D
+			if is_instance_valid(oldest_label):
+				oldest_label.queue_free()
+			floating_combat_labels.erase(oldest_id)
+			floating_combat_lifetimes.erase(oldest_id)
+		var label := Label3D.new()
+		label.name = "SoulPoolRestoreNumber"
+		label.text = str(entry["text"])
+		label.font_size = 30
+		label.outline_size = 7
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.no_depth_test = true
+		label.modulate = entry["color"]
+		label.pixel_size = 0.01
+		add_child(label)
+		label.global_position = local_player.global_position + Vector3(float(entry["offset"]), 2.05, 0.0)
+		var label_id := str(label.get_instance_id())
+		floating_combat_labels[label_id] = label
+		floating_combat_lifetimes[label_id] = 0.95
 
 func _update_floating_combat_labels(delta: float) -> void:
 	for label_id in floating_combat_labels.keys():
@@ -6436,8 +8203,9 @@ func _on_wallet_request_completed(result: int, response_code: int, _headers: Pac
 				ghost_cash = int(entry.get("available", 0))
 			"nether_stone":
 				nether_stone = int(entry.get("available", 0))
+	nether_stone_balance = nether_stone
 	if is_instance_valid(wallet_label):
-		wallet_label.text = "钱袋  冥币 %s  ·  冥石 %s" % [str(ghost_cash), str(nether_stone)]
+		wallet_label.text = "冥币  %s     冥石  %s" % [str(ghost_cash), str(nether_stone)]
 	if wallet_refresh_pending:
 		wallet_refresh_pending = false
 		_request_wallet()
@@ -6585,62 +8353,41 @@ func _spawn_remote_player_hit_visual(remote: Node3D, attack_style: String) -> vo
 func _on_player_joined(player: Dictionary) -> void:
 	_upsert_remote_player(player)
 
+
 func _on_player_left(character_id: String) -> void:
-	if not remote_players.has(character_id):
+	_remove_remote_player(character_id)
+
+
+func _remove_remote_player(character_id: String) -> void:
+	if character_id.is_empty():
 		return
-	remote_players[character_id].queue_free()
+	var remote: Variant = remote_players.get(character_id)
+	if remote is Node and is_instance_valid(remote):
+		(remote as Node).queue_free()
 	remote_players.erase(character_id)
 	remote_targets.erase(character_id)
 	remote_yaws.erase(character_id)
 
+
 func _create_remote_player(character_name: String) -> Node3D:
 	var remote := Node3D.new()
 	var is_underworld := str(HHSession.world_snapshot.get("world_id", "")) == "underworld_fengdu"
+	var humanoid := VisualModelLibrary.instantiate_model(
+		"player_humanoid",
+		func() -> Node3D: return UnderworldVisualFactory.create_player_humanoid()
+	)
+	humanoid.name = "RemoteHumanoid"
+	remote.add_child(humanoid)
 	if is_underworld:
-		var body := MeshInstance3D.new()
-		body.name = "RemoteBody"
-		var orb := SphereMesh.new()
-		orb.radius = 0.34
-		orb.height = 0.68
-		body.mesh = orb
-		var spirit_material := StandardMaterial3D.new()
-		spirit_material.albedo_color = Color(0.36, 0.72, 1.0, 0.72)
-		spirit_material.emission_enabled = true
-		spirit_material.emission = Color(0.12, 0.48, 1.0)
-		spirit_material.emission_energy_multiplier = 1.8
-		spirit_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		spirit_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		body.material_override = spirit_material
-		body.position.y = 0.42
-		remote.add_child(body)
-		var halo := MeshInstance3D.new()
-		halo.name = "RemoteHalo"
-		var torus := TorusMesh.new()
-		torus.inner_radius = 0.42
-		torus.outer_radius = 0.47
-		halo.mesh = torus
-		var halo_material := StandardMaterial3D.new()
-		halo_material.albedo_color = Color(0.2, 0.62, 1.0, 0.45)
-		halo_material.emission_enabled = true
-		halo_material.emission = Color(0.08, 0.4, 1.0)
-		halo_material.emission_energy_multiplier = 1.2
-		halo_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		halo_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		halo.material_override = halo_material
-		halo.position.y = 0.42
-		remote.add_child(halo)
-	else:
-		var humanoid := VisualModelLibrary.instantiate_model(
-			"player_humanoid",
-			func() -> Node3D: return UnderworldVisualFactory.create_player_humanoid()
-		)
-		humanoid.name = "RemoteHumanoid"
-		remote.add_child(humanoid)
+		var soul_controller := SoulFormVisualController.new()
+		soul_controller.name = "RemoteSoulVisualController"
+		remote.add_child(soul_controller)
+		soul_controller.call("configure", humanoid, {"five_elements": {}})
 	remote.set_meta("is_underworld", is_underworld)
 	remote.set_meta("remote_animation_time", 0.0)
 	var label := Label3D.new()
 	label.text = character_name
-	label.position.y = 1.15 if is_underworld else 2.25
+	label.position.y = 2.25
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	remote.add_child(label)
 	add_child(remote)
@@ -6686,9 +8433,27 @@ func _update_input_debug_hud() -> void:
 	var movement_text := "有输入" if move_input.length_squared() > 0.001 else "无输入"
 	var send_text := "发送调用成功" if local_player.last_send_error == OK else "发送错误码 " + str(local_player.last_send_error)
 	var player_position: Vector3 = local_player.global_position
-	input_debug_label.text = "按键：" + keys + "\n输入：" + movement_text + " (" + ("%.1f" % move_input.x) + ", " + ("%.1f" % move_input.y) + ")\n世界网络：" + network_text + " · " + send_text + "\n客户端坐标：" + ("%.1f, %.1f, %.1f" % [player_position.x, player_position.y, player_position.z])
+	var connection_text := "网络诊断：无连接"
+	var network: HHWorldNetwork = HHSession.world_network
+	if network != null and is_instance_valid(network):
+		var diagnostics: Dictionary = network.get_connection_diagnostics()
+		var rtt := int(diagnostics.get("rtt_ms", -1))
+		var age := int(diagnostics.get("heartbeat_age_ms", -1))
+		connection_text = "网络诊断：%s · 心跳 %s · 最近响应 %s" % [
+			"已连接" if bool(diagnostics.get("transport_connected", false)) else "未连接",
+			"未知" if rtt < 0 else str(rtt) + "ms",
+			"未知" if age < 0 else "%.1fs" % (float(age) / 1000.0)
+		]
+	input_debug_label.text = "按键：" + keys + "\n输入：" + movement_text + " (" + ("%.1f" % move_input.x) + ", " + ("%.1f" % move_input.y) + ")\n世界网络：" + network_text + " · " + send_text + "\n" + connection_text + "\n客户端坐标：" + ("%.1f, %.1f, %.1f" % [player_position.x, player_position.y, player_position.z])
 
 func _process(delta: float) -> void:
+	if is_instance_valid(network_overlay) and network_overlay.visible:
+		network_disconnected_elapsed += delta
+		if is_instance_valid(network_overlay_elapsed):
+			network_overlay_elapsed.text = "已等待连接  %02d:%02d" % [int(network_disconnected_elapsed) / 60, int(network_disconnected_elapsed) % 60]
+		if is_instance_valid(network_retry_timer) and not network_retry_timer.is_stopped() and not reconnect_request_busy and is_instance_valid(network_overlay_status):
+			network_overlay_status.text = "网络连接中断，第 %d 次自动重试将在 %d 秒后进行……" % [network_retry_attempts + 1, ceili(network_retry_timer.time_left)]
+		_update_network_overlay_diagnostics()
 	if combat_has_started:
 		combat_elapsed_seconds += delta
 		combat_summary_refresh_remaining -= delta
@@ -6696,6 +8461,10 @@ func _process(delta: float) -> void:
 			combat_summary_refresh_remaining = 1.0
 			_update_combat_summary()
 	_process_held_monster_attack(delta)
+	boss_encounter_refresh_accumulator += delta
+	if boss_encounter_refresh_accumulator >= 0.4:
+		boss_encounter_refresh_accumulator = 0.0
+		_update_boss_encounters()
 	if is_instance_valid(combat_reticle):
 		combat_reticle.visible = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and hud_visible
 	if is_instance_valid(terrain_chunk_streamer) and is_instance_valid(local_player):
@@ -6747,7 +8516,7 @@ func _process(delta: float) -> void:
 		if is_instance_valid(arrow):
 			var arrow_target: Vector3 = projectile_targets[projectile_id]
 			arrow.position = arrow.position.lerp(arrow_target, minf(delta * 30.0, 1.0))
-	if is_instance_valid(local_player):
+	if is_instance_valid(local_player) and not bool(HHSession.world_snapshot.get("preview_mode", false)):
 		local_player.position = local_player.position.lerp(local_target_position, minf(delta * 14.0, 1.0))
 	for character_id in remote_players:
 		var remote: Node3D = remote_players[character_id]
@@ -6770,7 +8539,7 @@ func _process(delta: float) -> void:
 		var action_duration := maxf(float(remote.get_meta("remote_action_duration", 0.36)), 0.01)
 		var action_weight := sin(clampf(1.0 - action_time / action_duration, 0.0, 1.0) * PI) if action_state != "" else 0.0
 		var bob := sin(remote_time * (9.0 if remote_moving else 1.8)) * (0.035 if remote_moving else 0.012)
-		if bool(remote.get_meta("is_underworld", false)):
+		if bool(remote.get_meta("is_underworld", false)) and is_instance_valid(remote.get_node_or_null("RemoteBody")):
 			var remote_body := remote.get_node_or_null("RemoteBody") as MeshInstance3D
 			if is_instance_valid(remote_body):
 				remote_body.position.y = 0.42 + bob
@@ -6779,6 +8548,9 @@ func _process(delta: float) -> void:
 			var remote_humanoid := remote.get_node_or_null("RemoteHumanoid") as Node3D
 			if is_instance_valid(remote_humanoid):
 				remote_humanoid.position.y = bob
+				var remote_soul_controller := remote.get_node_or_null("RemoteSoulVisualController")
+				if is_instance_valid(remote_soul_controller):
+					remote_soul_controller.position.y = bob
 				var native_animation := HumanoidAnimationDriver.apply_state(remote_humanoid, remote_animation_state, 0.16, str(remote.get_meta("remote_action_style", "")))
 				if not native_animation:
 					var remote_stride := sin(remote_time * (9.0 if remote_moving else 1.8)) * (0.38 if remote_moving else 0.012)
@@ -6862,12 +8634,26 @@ func _animate_monster_visuals(delta: float) -> void:
 		var monster := monsters[monster_id] as Node3D
 		if not is_instance_valid(monster):
 			continue
+		var arena_aura := monster.get_node_or_null("BossArenaAura") as Node3D
+		if is_instance_valid(arena_aura) and arena_aura.visible:
+			var arena_entity: Dictionary = monster_entities.get(str(monster_id), {})
+			var current_hp := int(arena_entity.get("health", 1))
+			var maximum_hp := maxi(1, int(arena_entity.get("max_health", 1)))
+			var health_state := str(BossCombatPresentation.get_health_state(current_hp, maximum_hp).get("id", "stable"))
+			var phase_profile := BossCombatPresentation.get_phase_profile(arena_entity)
+			var phase_intensity := float(phase_profile.get("intensity", 1.0))
+			arena_aura.set_meta("health_state", health_state)
+			arena_aura.set_meta("phase_intensity", phase_intensity)
+			BossArenaVisualBuilder.animate(arena_aura, monster_animation_time, health_state, phase_intensity)
 		var archetype := str(monster.get_meta("visual_archetype", ""))
 		var target: Vector3 = monster_targets.get(monster_id, monster.position)
 		var moving := monster.position.distance_to(target) > 0.055
-		var phase := monster_animation_time * (8.5 if moving else 1.7) + float(abs(hash(str(monster_id))) % 100) * 0.031
+		var rank_profile := MonsterAnimationDriver.get_rank_profile(str(monster.get_meta("authoritative_rank", "normal")))
+		var stride_rate := float(rank_profile.get("stride_rate", 1.0))
+		var phase := monster_animation_time * (8.5 if moving else 1.7) * stride_rate + float(abs(hash(str(monster_id))) % 100) * 0.031
 		var stride := sin(phase)
 		var hit_time := maxf(float(monster.get_meta("hit_reaction_time", 0.0)) - delta, 0.0)
+		var hit_duration := maxf(float(monster.get_meta("hit_reaction_duration", rank_profile.get("hit_duration", 0.24))), 0.1)
 		var attack_phase := str(monster.get_meta("attack_phase", ""))
 		var attack_phase_time := maxf(float(monster.get_meta("attack_phase_time", 0.0)) - delta, 0.0)
 		var attack_phase_duration := maxf(float(monster.get_meta("attack_phase_duration", 0.2)), 0.1)
@@ -6888,6 +8674,7 @@ func _animate_monster_visuals(delta: float) -> void:
 				attack_phase = ""
 			monster.set_meta("attack_phase", attack_phase)
 		var death_time := maxf(float(monster.get_meta("death_reaction_time", 0.0)) - delta, 0.0)
+		var death_duration := maxf(float(monster.get_meta("death_reaction_duration", rank_profile.get("death_duration", 1.15))), 0.1)
 		monster.set_meta("hit_reaction_time", hit_time)
 		monster.set_meta("death_reaction_time", death_time)
 		var animation_state := "death" if death_time > 0.0 else ("hit" if hit_time > 0.0 else ("attack" if attack_phase != "" else ("move" if moving else "idle")))
@@ -6895,7 +8682,12 @@ func _animate_monster_visuals(delta: float) -> void:
 		if defeated:
 			animation_state = "death"
 		monster.set_meta("animation_state", animation_state)
-		var native_animation := MonsterAnimationDriver.apply_state(monster, animation_state)
+		var native_animation := false
+		if attack_phase != "" and death_time <= 0.0 and hit_time <= 0.0 and not defeated:
+			var attack_progress := 1.0 - attack_phase_time / attack_phase_duration
+			native_animation = MonsterAnimationDriver.apply_attack_phase(monster, attack_phase, clampf(attack_progress, 0.0, 1.0), 0.08, str(monster.get_meta("attack_style", "melee")), str(monster.get_meta("authoritative_rank", "normal")))
+		if not native_animation:
+			native_animation = MonsterAnimationDriver.apply_state(monster, animation_state)
 		monster.set_meta("native_animation_active", native_animation)
 		if not native_animation:
 			match archetype:
@@ -6915,14 +8707,14 @@ func _animate_monster_visuals(delta: float) -> void:
 				body = monster.get_node_or_null("IronCore") as Node3D
 			if is_instance_valid(body):
 				if hit_time > 0.0:
-					var hit_weight := sin((0.24 - hit_time) / 0.24 * PI)
+					var hit_weight := sin(clampf((hit_duration - hit_time) / hit_duration, 0.0, 1.0) * PI)
 					body.position.x = hit_weight * 0.10
 				else:
 					body.position.x = move_toward(body.position.x, 0.0, delta * 0.8)
 		var base_scale: Vector3 = monster.get_meta("base_visual_scale", Vector3.ONE)
 		var is_soul_monster := archetype in ["life_soul", "wind_soul", "fire_soul", "frost_soul", "wraith"]
 		if death_time > 0.0:
-			var death_weight := 1.0 - death_time / 1.15
+			var death_weight := 1.0 - death_time / death_duration
 			if is_soul_monster:
 				# Soul creatures dissolve upward instead of falling like physical beasts.
 				monster.rotation.z = 0.0
@@ -6930,13 +8722,14 @@ func _animate_monster_visuals(delta: float) -> void:
 				monster.position.y = lerpf(monster.position.y, target.y + death_weight * 0.9, minf(delta * 5.0, 1.0))
 				monster.scale = base_scale * maxf(0.035, 1.0 - death_weight * 0.965)
 			else:
-				monster.rotation.z = death_weight * 0.42
-				monster.scale = base_scale * maxf(0.08, 1.0 - death_weight * 0.72)
+				monster.rotation.z = death_weight * float(rank_profile.get("death_tilt", 0.42))
+				monster.scale = base_scale * maxf(0.08, 1.0 - death_weight * float(rank_profile.get("death_shrink", 0.72)))
 			_apply_monster_death_fade(monster, death_weight)
 		else:
 			monster.rotation.z = move_toward(monster.rotation.z, 0.0, delta * 2.0)
-			var hit_weight := sin(clampf((0.24 - hit_time) / 0.24, 0.0, 1.0) * PI) if hit_time > 0.0 else 0.0
-			var hit_scale := base_scale * Vector3(1.0 + hit_weight * 0.10, 1.0 - hit_weight * 0.10, 1.0 + hit_weight * 0.10)
+			var hit_weight := sin(clampf((hit_duration - hit_time) / hit_duration, 0.0, 1.0) * PI) if hit_time > 0.0 else 0.0
+			var hit_strength := float(rank_profile.get("hit_scale", 0.10))
+			var hit_scale := base_scale * Vector3(1.0 + hit_weight * hit_strength, 1.0 - hit_weight * hit_strength, 1.0 + hit_weight * hit_strength)
 			monster.scale = monster.scale.lerp(hit_scale, minf(delta * 14.0, 1.0))
 			if bool(monster.get_meta("pending_corpse_cleanup", false)):
 				_clear_incoming_attack_source_for_monster(str(monster_id), monster)
@@ -6956,9 +8749,11 @@ func _animate_monster_visuals(delta: float) -> void:
 
 func _animate_monster_attack(monster: Node3D, archetype: String, phase: String, progress: float) -> void:
 	# Server-confirmed phases drive presentation only; damage is resolved by WorldServer.
-	var anticipation := sin(clampf(progress, 0.0, 1.0) * PI * 0.5) if phase == "windup" else 0.0
-	var strike := sin(clampf(progress, 0.0, 1.0) * PI) if phase == "impact" else 0.0
-	var recovery := 1.0 - clampf(progress, 0.0, 1.0) if phase == "recovery" else 0.0
+	var rank_profile := MonsterAnimationDriver.get_rank_profile(str(monster.get_meta("authoritative_rank", "normal")))
+	var amplitude := float(rank_profile.get("attack_amplitude", 1.0))
+	var anticipation := (sin(clampf(progress, 0.0, 1.0) * PI * 0.5) if phase == "windup" else 0.0) * amplitude
+	var strike := (sin(clampf(progress, 0.0, 1.0) * PI) if phase == "impact" else 0.0) * amplitude
+	var recovery := (1.0 - clampf(progress, 0.0, 1.0) if phase == "recovery" else 0.0) * amplitude
 	var elemental_telegraph := monster.get_node_or_null("ElementalTelegraph") as MeshInstance3D
 	if is_instance_valid(elemental_telegraph) and phase == "windup":
 		var warning_material := elemental_telegraph.material_override as StandardMaterial3D
@@ -7221,18 +9016,179 @@ func _on_world_disconnected() -> void:
 	if leaving_world:
 		_finish_leave_world_to_lobby()
 		return
-	hud_label.text = "与世界服务器的连接已断开。角色位置会周期保存，重连后将恢复到最近一次成功保存的位置。"
+	_show_network_overlay("与世界服务器失去联系，正在寻找回归洪荒的道路……")
 	reconnect_button.visible = true
 	reconnect_button.disabled = false
+	_schedule_network_retry()
+
+func _show_network_overlay(message: String) -> void:
+	if bool(HHSession.world_snapshot.get("preview_mode", false)) or not is_instance_valid(network_overlay):
+		return
+	if not network_overlay.visible:
+		network_disconnected_elapsed = 0.0
+		network_retry_attempts = 0
+		network_overlay_restore_mouse_mode = Input.mouse_mode
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	network_overlay.visible = true
+	network_overlay_status.text = message
+	if is_instance_valid(local_player):
+		local_player.set_physics_process(false)
+		local_player.set_process_input(false)
+		local_player.set_process_unhandled_input(false)
+	if is_instance_valid(network_overlay_retry_button):
+		network_overlay_retry_button.disabled = reconnect_request_busy
+
+func _hide_network_overlay() -> void:
+	if is_instance_valid(network_overlay):
+		network_overlay.visible = false
+	if is_instance_valid(network_retry_timer):
+		network_retry_timer.stop()
+	if is_instance_valid(local_player):
+		local_player.set_physics_process(true)
+		local_player.set_process_input(true)
+		local_player.set_process_unhandled_input(true)
+	if network_overlay_restore_mouse_mode == Input.MOUSE_MODE_CAPTURED and not is_gameplay_input_blocked():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _schedule_network_retry() -> void:
+	if bool(HHSession.world_snapshot.get("preview_mode", false)) or leaving_world or not is_instance_valid(network_retry_timer) or reconnect_request_busy:
+		return
+	# Exponential backoff: 2s, 4s, 8s, 16s, then 30s maximum.
+	# Keep the timer one-shot so a failed attempt cannot create overlapping requests.
+	var exponent := mini(maxi(network_retry_attempts - 1, 0), 4)
+	var delay := minf(30.0, 2.0 * pow(2.0, float(exponent)))
+	network_retry_timer.start(delay)
+	if is_instance_valid(network_overlay_status):
+		network_overlay_status.text = "网络连接中断，第 %d 次自动重试将在 %.0f 秒后进行……" % [network_retry_attempts + 1, delay]
+
+func _on_network_retry_timeout() -> void:
+	if not is_instance_valid(network_overlay) or not network_overlay.visible or leaving_world:
+		return
+	_on_reconnect_pressed()
+
+func _update_network_overlay_diagnostics() -> void:
+	if not is_instance_valid(network_overlay_diagnostics):
+		return
+	var network: HHWorldNetwork = HHSession.world_network
+	if network == null or not is_instance_valid(network):
+		network_overlay_diagnostics.text = "世界服务器：尚未建立连接"
+		return
+	var diagnostics: Dictionary = network.get_connection_diagnostics()
+	var rtt := int(diagnostics.get("rtt_ms", -1))
+	var age := int(diagnostics.get("heartbeat_age_ms", -1))
+	var transport_connected := bool(diagnostics.get("transport_connected", false))
+	var rtt_text := "尚无数据" if rtt < 0 else str(rtt) + " ms"
+	var age_text := "尚无响应" if age < 0 else "%.1f 秒前" % (float(age) / 1000.0)
+	var transport_text := "传输层已连接" if transport_connected else "传输层未连接"
+	network_overlay_diagnostics.text = "世界服务器：%s  ·  心跳延迟：%s  ·  最近响应：%s" % [transport_text, rtt_text, age_text]
+
+func _on_network_overlay_quit_pressed() -> void:
+	get_tree().quit()
+
+func _build_network_overlay(hud: CanvasLayer) -> void:
+	if hud == null:
+		return
+	network_overlay = Control.new()
+	network_overlay.name = "NetworkDisconnectedOverlay"
+	network_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	network_overlay.visible = false
+	network_overlay.z_index = 500
+	network_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	hud.add_child(network_overlay)
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.015, 0.025, 0.04, 0.84)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	network_overlay.add_child(dim)
+	var card := PanelContainer.new()
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.offset_left = -245.0
+	card.offset_top = -175.0
+	card.offset_right = 245.0
+	card.offset_bottom = 175.0
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color("#101d2a")
+	card_style.border_color = Color("#92784f")
+	card_style.set_border_width_all(1)
+	card_style.set_corner_radius_all(14)
+	card_style.content_margin_left = 28.0
+	card_style.content_margin_right = 28.0
+	card_style.content_margin_top = 24.0
+	card_style.content_margin_bottom = 24.0
+	card.add_theme_stylebox_override("panel", card_style)
+	network_overlay.add_child(card)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 14)
+	card.add_child(layout)
+	var emblem := Label.new()
+	emblem.text = "◈  洪荒 · 世界连接"
+	emblem.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	emblem.add_theme_color_override("font_color", Color("#d8b779"))
+	emblem.add_theme_font_size_override("font_size", 15)
+	layout.add_child(emblem)
+	var title := Label.new()
+	title.text = "网络不小心走丢了"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 26)
+	title.add_theme_color_override("font_color", Color("#f0e6d2"))
+	layout.add_child(title)
+	network_overlay_status = Label.new()
+	network_overlay_status.text = "正在寻找回归洪荒的道路……"
+	network_overlay_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	network_overlay_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	network_overlay_status.custom_minimum_size = Vector2(420.0, 42.0)
+	network_overlay_status.add_theme_color_override("font_color", Color("#aebdca"))
+	layout.add_child(network_overlay_status)
+	network_overlay_elapsed = Label.new()
+	network_overlay_elapsed.text = "已等待连接  00:00"
+	network_overlay_elapsed.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	network_overlay_elapsed.add_theme_color_override("font_color", Color("#d8b779"))
+	layout.add_child(network_overlay_elapsed)
+	network_overlay_diagnostics = Label.new()
+	network_overlay_diagnostics.text = "世界服务器：等待连接诊断数据"
+	network_overlay_diagnostics.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	network_overlay_diagnostics.add_theme_color_override("font_color", Color("#8fa4b6"))
+	network_overlay_diagnostics.add_theme_font_size_override("font_size", 12)
+	layout.add_child(network_overlay_diagnostics)
+	var hint := Label.new()
+	hint.text = "请检查网络状态。连接恢复后将自动返回游戏。"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_color_override("font_color", Color("#71879a"))
+	layout.add_child(hint)
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	actions.add_theme_constant_override("separation", 12)
+	layout.add_child(actions)
+	network_overlay_retry_button = Button.new()
+	network_overlay_retry_button.text = "立即重新连接"
+	network_overlay_retry_button.custom_minimum_size = Vector2(150.0, 42.0)
+	network_overlay_retry_button.pressed.connect(_on_reconnect_pressed)
+	_apply_button_theme(network_overlay_retry_button, true)
+	actions.add_child(network_overlay_retry_button)
+	var quit_button := Button.new()
+	quit_button.text = "退出游戏"
+	quit_button.custom_minimum_size = Vector2(120.0, 42.0)
+	quit_button.pressed.connect(_on_network_overlay_quit_pressed)
+	_apply_button_theme(quit_button)
+	actions.add_child(quit_button)
 
 func _on_reconnect_pressed() -> void:
 	if reconnect_request_busy:
 		return
 	if HHSession.access_token.is_empty():
 		hud_label.text = "登录状态已失效，请返回登录界面重新登录。"
+		if is_instance_valid(network_overlay_status):
+			network_overlay_status.text = "登录状态已失效，请退出游戏后重新登录。"
 		return
 	reconnect_request_busy = true
+	network_retry_attempts += 1
+	if is_instance_valid(network_retry_timer):
+		network_retry_timer.stop()
 	reconnect_button.disabled = true
+	if is_instance_valid(network_overlay_retry_button):
+		network_overlay_retry_button.disabled = true
+	if is_instance_valid(network_overlay_status):
+		network_overlay_status.text = "正在联系中心服，申请新的世界入口……"
 	hud_label.text = "正在向中心服申请新的世界入口……"
 	var headers := PackedStringArray([
 		"Authorization: Bearer " + HHSession.access_token,
@@ -7247,21 +9203,47 @@ func _on_reconnect_pressed() -> void:
 	if error != OK:
 		reconnect_request_busy = false
 		reconnect_button.disabled = false
+		if is_instance_valid(network_overlay_retry_button):
+			network_overlay_retry_button.disabled = false
+		if is_instance_valid(network_overlay_status):
+			network_overlay_status.text = "申请重连失败，稍后将自动重试。"
+		_schedule_network_retry()
 		hud_label.text = "申请重连失败，错误码：" + str(error)
 
 func _on_reconnect_request_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	reconnect_request_busy = false
 	if result != HTTPRequest.RESULT_SUCCESS:
 		reconnect_button.disabled = false
+		if is_instance_valid(network_overlay_retry_button):
+			network_overlay_retry_button.disabled = false
+		if is_instance_valid(network_overlay_status):
+			network_overlay_status.text = "暂时无法连接中心服，正在稍后重试……"
+		_schedule_network_retry()
 		hud_label.text = "无法连接中心服，请检查网络后重试。"
 		return
 	if response_code < 200 or response_code >= 300:
 		reconnect_button.disabled = false
-		hud_label.text = "暂时无法重新进入世界（HTTP " + str(response_code) + "）：" + body.get_string_from_utf8()
+		if is_instance_valid(network_overlay_retry_button):
+			network_overlay_retry_button.disabled = false
+		var detail := "暂时无法重新进入世界（HTTP " + str(response_code) + "）"
+		if response_code == 401 or response_code == 403:
+			detail = "登录状态可能已失效，请退出后重新登录。"
+		elif response_code >= 500:
+			detail = "世界入口服务暂时不可用，正在稍后重试……"
+		if is_instance_valid(network_overlay_status):
+			network_overlay_status.text = detail
+		if response_code >= 500 or response_code == 429:
+			_schedule_network_retry()
+		hud_label.text = detail
 		return
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if not (parsed is Dictionary):
 		reconnect_button.disabled = false
+		if is_instance_valid(network_overlay_retry_button):
+			network_overlay_retry_button.disabled = false
+		if is_instance_valid(network_overlay_status):
+			network_overlay_status.text = "中心服返回的信息暂时无法识别，稍后将重试。"
+		_schedule_network_retry()
 		hud_label.text = "中心服返回了无效的世界入口信息。"
 		return
 	var host := str(parsed.get("host", ""))
@@ -7269,40 +9251,96 @@ func _on_reconnect_request_completed(result: int, response_code: int, _headers: 
 	var ticket := str(parsed.get("ticket", ""))
 	if host.is_empty() or port < 1 or ticket.is_empty():
 		reconnect_button.disabled = false
+		if is_instance_valid(network_overlay_retry_button):
+			network_overlay_retry_button.disabled = false
+		if is_instance_valid(network_overlay_status):
+			network_overlay_status.text = "世界入口信息不完整，正在稍后重试……"
+		_schedule_network_retry()
 		hud_label.text = "中心服返回的重连信息不完整。"
 		return
 
 	_connect_to_world_ticket(host, port, ticket)
 
 func _connect_to_world_ticket(host: String, port: int, ticket: String) -> void:
-	if reconnect_network != null and is_instance_valid(reconnect_network):
-		reconnect_network.close()
-		reconnect_network.queue_free()
+	var previous_reconnect_network := reconnect_network
+	reconnect_network = null
+	if previous_reconnect_network != null and is_instance_valid(previous_reconnect_network):
+		previous_reconnect_network.close()
+		previous_reconnect_network.queue_free()
 	reconnect_network = HHWorldNetwork.new()
-	HHSession.add_child(reconnect_network)
-	reconnect_network.welcomed.connect(_on_reconnected_welcomed)
-	reconnect_network.rejected.connect(func(reason: String):
-		hud_label.text = "世界服务器拒绝连接：" + reason
-		reconnect_button.disabled = false
-	)
-	reconnect_network.connection_error.connect(func(message: String):
-		hud_label.text = message
-		reconnect_button.disabled = false
-	)
-	reconnect_network.disconnected.connect(func():
-		reconnect_button.visible = true
-		reconnect_button.disabled = false
-	)
+	var connecting_network := reconnect_network
+	connecting_network.welcomed.connect(_on_reconnect_network_welcomed.bind(connecting_network))
+	connecting_network.rejected.connect(_on_reconnect_network_rejected.bind(connecting_network))
+	connecting_network.connection_error.connect(_on_reconnect_network_error.bind(connecting_network))
+	connecting_network.disconnected.connect(_on_reconnect_network_disconnected.bind(connecting_network))
+	HHSession.add_child(connecting_network)
 	hud_label.text = "正在连接世界服务器 " + host + ":" + str(port) + "……"
-	var connect_error := reconnect_network.connect_with_ticket(host, port, ticket)
+	var connect_error := connecting_network.connect_with_ticket(host, port, ticket)
 	if connect_error != OK:
-		reconnect_button.disabled = false
-		hud_label.text = "初始化世界连接失败，错误码：" + str(connect_error)
+		_on_reconnect_network_error("初始化世界连接失败，错误码：" + str(connect_error), connecting_network)
+
+
+func _on_reconnect_network_welcomed(snapshot: Dictionary, source_network: HHWorldNetwork) -> void:
+	if not is_instance_valid(source_network) or source_network != reconnect_network or not source_network.is_world_ready():
+		return
+	_on_reconnected_welcomed(snapshot)
+
+
+func _on_reconnect_network_rejected(reason: String, source_network: HHWorldNetwork) -> void:
+	if not is_instance_valid(source_network) or source_network != reconnect_network:
+		return
+	hud_label.text = "世界服务器拒绝连接：" + reason
+	reconnect_button.disabled = false
+	if is_instance_valid(network_overlay_retry_button):
+		network_overlay_retry_button.disabled = false
+	if is_instance_valid(network_overlay_status):
+		network_overlay_status.text = "世界服务器暂未接受连接，正在准备再次尝试……"
+	_schedule_network_retry()
+
+
+func _on_reconnect_network_error(message: String, source_network: HHWorldNetwork) -> void:
+	if not is_instance_valid(source_network) or source_network != reconnect_network:
+		return
+	hud_label.text = message
+	reconnect_button.disabled = false
+	if is_instance_valid(network_overlay_retry_button):
+		network_overlay_retry_button.disabled = false
+	if is_instance_valid(network_overlay_status):
+		network_overlay_status.text = message + "，稍后自动重试。"
+	_schedule_network_retry()
+
+
+func _on_reconnect_network_disconnected(source_network: HHWorldNetwork) -> void:
+	if not is_instance_valid(source_network) or source_network != reconnect_network:
+		return
+	reconnect_button.visible = true
+	reconnect_button.disabled = false
+	if is_instance_valid(network_overlay_retry_button):
+		network_overlay_retry_button.disabled = false
+	if is_instance_valid(network_overlay_status):
+		network_overlay_status.text = "世界服务器连接中断，正在准备再次连接……"
+	_schedule_network_retry()
 
 func _on_reconnected_welcomed(snapshot: Dictionary) -> void:
 	var previous: HHWorldNetwork = HHSession.world_network
+	var expected_character_id := str(HHSession.world_snapshot.get("character_id", ""))
+	var expected_world_id := str(HHSession.world_snapshot.get("world_id", ""))
+	var received_character_id := str(snapshot.get("character_id", ""))
+	var received_world_id := str(snapshot.get("world_id", ""))
+	if (not expected_character_id.is_empty() and received_character_id != expected_character_id) or (not expected_world_id.is_empty() and received_world_id != expected_world_id):
+		if is_instance_valid(reconnect_network):
+			reconnect_network.close()
+			reconnect_network.queue_free()
+		reconnect_network = null
+		reconnect_button.disabled = false
+		if is_instance_valid(network_overlay_retry_button):
+			network_overlay_retry_button.disabled = false
+		if is_instance_valid(network_overlay_status):
+			network_overlay_status.text = "重新连接返回了不同的角色或世界，已保护当前角色状态，稍后重新申请入口。"
+		_schedule_network_retry()
+		return
 	HHSession.world_network = reconnect_network
-	HHSession.world_snapshot = snapshot
+	HHSession.world_snapshot = snapshot.duplicate(true)
 	_apply_world_instance_geometry(snapshot)
 	_show_hell_trial_runtime_state(snapshot)
 	if is_instance_valid(hell_trial_panel):
@@ -7334,27 +9372,67 @@ func _on_reconnected_welcomed(snapshot: Dictionary) -> void:
 		float(snapshot.get("position_z", 0.0))
 	)
 	local_player.position = local_target_position
+	local_player.rotation.y = float(snapshot.get("rotation_y", local_player.rotation.y))
+	# ServerWelcome is the authoritative character snapshot. Re-apply every
+	# runtime value that may have changed while this client was disconnected.
+	_update_vitals(int(snapshot.get("health", 0)), int(snapshot.get("max_health", 0)))
+	var restored_mana := int(snapshot.get("mana", HHSession.world_snapshot.get("mana", 0)))
+	var restored_max_mana := int(snapshot.get("max_mana", HHSession.world_snapshot.get("max_mana", 0)))
+	HHSession.world_snapshot["mana"] = restored_mana
+	HHSession.world_snapshot["max_mana"] = restored_max_mana
+	_update_mana_vitals(restored_mana, restored_max_mana)
+	var restored_equipment: Variant = snapshot.get("equipment", [])
+	if restored_equipment is Array and local_player.has_method("set_equipment_visuals"):
+		local_player.call("set_equipment_visuals", restored_equipment)
+	_update_spell_cooldown_hud()
+	_update_spell_mastery_hud()
 	soul_essence_profile.clear()
 	_apply_world_player_form()
 	_update_hud()
-	_update_vitals(int(snapshot.get("health", 0)), int(snapshot.get("max_health", 0)))
 	_request_soul_essence()
+	if progression_request_context.is_empty():
+		_refresh_character_status()
+	_request_wallet()
+	if inventory_visible:
+		_refresh_inventory()
+		_refresh_equipment()
+	# The server sends a complete interest snapshot after reconnect. Remove
+	# every old scene entity and its transient cache before that snapshot arrives.
 	for character_id in remote_players.keys():
-		remote_players[character_id].queue_free()
+		var remote_player := remote_players[character_id] as Node3D
+		if is_instance_valid(remote_player):
+			remote_player.queue_free()
 	remote_players.clear()
 	remote_targets.clear()
 	remote_yaws.clear()
 	for monster_id in monsters.keys():
-		monsters[monster_id].queue_free()
+		var old_monster := monsters[monster_id] as Node3D
+		if is_instance_valid(old_monster):
+			old_monster.queue_free()
 	monsters.clear()
 	monster_targets.clear()
+	monster_entities.clear()
+	monster_attack_event_states.clear()
 	_clear_all_incoming_attack_warnings()
+	for projectile_id in projectiles.keys():
+		var old_projectile := projectiles[projectile_id] as Node3D
+		if is_instance_valid(old_projectile):
+			old_projectile.queue_free()
+	projectiles.clear()
+	projectile_targets.clear()
 	for drop_id in drops.keys():
-		drops[drop_id].queue_free()
+		var old_drop := drops[drop_id] as Node3D
+		if is_instance_valid(old_drop):
+			old_drop.queue_free()
 	drops.clear()
 	drop_targets.clear()
+	party_member_statuses.clear()
+	if is_instance_valid(party_panel) and party_panel.visible and not party_data.is_empty():
+		_render_party_members()
 	reconnect_button.visible = false
 	reconnect_button.disabled = false
+	network_retry_attempts = 0
+	_hide_network_overlay()
 	var hell_floor := int(snapshot.get("hell_floor", 0))
 	if hell_floor > 0:
 		var floor_data: Dictionary = WorldMapCatalog.get_hell_floor_data(hell_floor)
@@ -7385,33 +9463,52 @@ func _on_equipment_request_completed(result: int, response_code: int, _headers: 
 	var items: Array = parsed.get("items", [])
 	if is_instance_valid(local_player) and local_player.has_method("set_equipment_visuals"):
 		local_player.call("set_equipment_visuals", items)
-	var slots := ["weapon", "head", "chest", "legs", "boots", "accessory"]
-	var labels := {"weapon":"武器", "head":"头部", "chest":"胸甲", "legs":"腿部", "boots":"鞋子", "accessory":"饰品"}
+	var slots := ["weapon", "offhand", "head", "chest", "legs", "boots", "back", "accessory"]
+	var labels := {"weapon":"主手武器", "offhand":"副手", "head":"头盔", "chest":"上衣", "legs":"护腿", "boots":"鞋履", "back":"背部", "accessory":"饰品"}
 	var equipped: Dictionary = {}
 	for item in items:
 		if item is Dictionary:
 			equipped[str(item.get("slot", ""))] = item
 	for slot in slots:
-		var row := HBoxContainer.new()
-		inventory_equipment.add_child(row)
-		var label := Label.new()
 		var item: Dictionary = equipped.get(slot, {})
+		var tile := PanelContainer.new()
+		tile.custom_minimum_size = Vector2(150.0, 58.0)
+		var tile_style := StyleBoxFlat.new()
+		tile_style.bg_color = Color("#101d2a", 0.96)
+		tile_style.border_color = Color("#34485b")
+		var quality_colors := ["#64748b", "#4c9a68", "#4389c7", "#9863c7", "#d49a43"]
+		if not item.is_empty():
+			tile_style.border_color = Color(quality_colors[clampi(int(item.get("quality", 1)) - 1, 0, 4)])
+		tile_style.set_border_width_all(1)
+		tile_style.set_corner_radius_all(6)
+		tile.add_theme_stylebox_override("panel", tile_style)
+		inventory_equipment.add_child(tile)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 5)
+		tile.add_child(row)
+		var slot_icon := Label.new()
+		slot_icon.text = {"weapon":"⚔", "offhand":"🛡", "head":"♙", "chest":"◈", "legs":"▤", "boots":"⌁", "back":"▧", "accessory":"✧"}.get(slot, "◇")
+		slot_icon.custom_minimum_size.x = 24.0
+		slot_icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		row.add_child(slot_icon)
+		var label := Label.new()
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		if item.is_empty():
-			label.text = str(labels[slot]) + "：未装备"
+			label.text = str(labels[slot]) + "\n未装备"
+			label.add_theme_color_override("font_color", Color("#8292a3"))
 		else:
 			var quality_names := ["普通", "优秀", "精良", "稀有", "传说"]
 			var quality := int(item.get("quality", 1))
 			var quality_name: String = quality_names[clampi(quality - 1, 0, quality_names.size() - 1)]
-			var affix_suffix := ""
-			for affix in item.get("affixes", []):
-				if affix is Dictionary:
-					affix_suffix += (" · " if affix_suffix.is_empty() else "、") + str(affix.get("name", "词缀")) + "+" + str(affix.get("value", 0))
-			label.text = str(labels[slot]) + "：" + str(item.get("name", "未知装备")) + (" +" + str(item.get("enhancement_level", 0)) if int(item.get("enhancement_level", 0)) > 0 else "") + " · " + quality_name + affix_suffix
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			label.text = str(labels[slot]) + "\n" + str(item.get("name", "未知装备")) + (" +" + str(item.get("enhancement_level", 0)) if int(item.get("enhancement_level", 0)) > 0 else "") + " · " + quality_name
+			label.add_theme_color_override("font_color", Color(quality_colors[clampi(quality - 1, 0, 4)]))
 		row.add_child(label)
 		if not item.is_empty():
 			var button := Button.new()
 			button.text = "卸下"
+			button.tooltip_text = "卸下" + str(labels[slot])
 			button.pressed.connect(_on_unequip_item_pressed.bind(slot))
 			row.add_child(button)
 
@@ -7755,7 +9852,7 @@ func _on_respawn_request_completed(result: int, response_code: int, _headers: Pa
 		HHSession.world_network.close()
 		HHSession.world_network.queue_free()
 		HHSession.world_network = null
-	var change_error := get_tree().change_scene_to_file("res://scenes/Startup.tscn")
+	var change_error := get_tree().change_scene_to_file("res://scenes/startup/Startup.tscn")
 	if change_error != OK:
 		death_message_label.text = "复活成功，但返回角色界面失败，错误码：" + str(change_error)
 
@@ -8234,7 +10331,7 @@ func _finish_leave_for_reincarnation() -> void:
 		network.queue_free()
 	HHSession.world_network = null
 	HHSession.world_snapshot = {}
-	var error := get_tree().change_scene_to_file("res://scenes/Startup.tscn")
+	var error := get_tree().change_scene_to_file("res://scenes/startup/Startup.tscn")
 	if error != OK:
 		leaving_for_reincarnation = false
 		hud_label.text = "返回角色界面失败，错误码：" + str(error)
@@ -8272,6 +10369,14 @@ func _render_world_npcs() -> void:
 		var marker := Node3D.new()
 		marker.name = "NPC_" + npc_id
 		marker.position = Vector3(float(npc_data.get("position_x", 0.0)), float(npc_data.get("position_y", 0.0)), float(npc_data.get("position_z", 0.0)))
+		var npc_outside_city := false
+		if str(HHSession.world_snapshot.get("world_id", "")) == "underworld_fengdu":
+			var npc_audit := WorldSpawnPolicy.audit_npc_position(marker.position)
+			npc_outside_city = not bool(npc_audit.get("valid_city_position", false))
+			if npc_outside_city:
+				push_warning("[SpawnAudit] NPC 配置在酆都城外：%s id=%s pos=%s region=%s" % [
+					npc_name, npc_id, str(marker.position), str(npc_audit.get("region_name", "未知区域"))
+				])
 		marker.rotation.y = float(npc_data.get("rotation_y", 0.0))
 		var patrol_route: Variant = npc_data.get("patrol_route", {})
 		if str(npc_data.get("behavior_profile", "stationary")) == "guard_patrol" and patrol_route is Dictionary:
@@ -8299,6 +10404,8 @@ func _render_world_npcs() -> void:
 		var label := Label3D.new()
 		var title := str(npc_data.get("title", ""))
 		label.text = npc_name + (("\n" + title) if not title.is_empty() else "") + "\nF · 交互"
+		if npc_outside_city:
+			label.text += "\n⚠ 城外配置异常"
 		label.position.y = 2.55
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.modulate = accent_color.lightened(0.35)
@@ -8713,6 +10820,56 @@ func _close_npc_panel() -> void:
 	if is_instance_valid(npc_panel):
 		npc_panel.visible = false
 	_restore_mouse_after_modal()
+
+func _is_near_hell_outer_gate() -> bool:
+	if str(HHSession.world_snapshot.get("world_id", "")) != "underworld_fengdu" or not is_instance_valid(local_player):
+		return false
+	var player_position: Vector3 = local_player.global_position
+	return Vector2(player_position.x, player_position.z).distance_to(Vector2(-72.0, 68.0)) <= 24.0
+
+
+func _try_interact_hell_gate() -> bool:
+	if str(HHSession.world_snapshot.get("world_id", "")) != "underworld_fengdu" or not is_instance_valid(local_player):
+		return false
+	var player_position: Vector3 = local_player.global_position
+	var city_array_position := Vector3(-16.0, 0.0, -22.0)
+	var outer_gate_position := Vector3(-72.0, 0.0, 68.0)
+	var city_distance := Vector2(player_position.x, player_position.z).distance_to(Vector2(city_array_position.x, city_array_position.z))
+	var gate_distance := Vector2(player_position.x, player_position.z).distance_to(Vector2(outer_gate_position.x, outer_gate_position.z))
+	if city_distance <= 9.0:
+		if hell_gate_teleport_pending:
+			_show_notification("引渡请求正在处理中，请稍候。", 2.0)
+			return true
+		if not is_instance_valid(hell_gate_confirm_dialog):
+			hell_gate_confirm_dialog = ConfirmationDialog.new()
+			hell_gate_confirm_dialog.title = "幽冥镇狱司 · 冥石引渡"
+			hell_gate_confirm_dialog.ok_button_text = "消耗 10 冥石传送"
+			hell_gate_confirm_dialog.confirmed.connect(_on_hell_gate_teleport_confirmed)
+			add_child(hell_gate_confirm_dialog)
+		hell_gate_confirm_dialog.dialog_text = "目的地：十八狱镇狱门外\n传送费用：10 冥石\n当前可用：%d 冥石\n\n确认启动引渡阵？" % nether_stone_balance
+		hell_gate_confirm_dialog.popup_centered()
+		return true
+	if gate_distance <= 24.0:
+		_open_hell_trial_panel()
+		return true
+	return false
+
+
+func _on_hell_gate_teleport_confirmed() -> void:
+	if nether_stone_balance < 10:
+		_show_notification("冥石不足：引渡阵需要 10 冥石。", 3.0)
+		_request_wallet()
+		return
+	if HHSession.world_network == null:
+		_show_notification("当前世界连接不可用，无法启动引渡阵。", 3.0)
+		return
+	var send_error: Error = HHSession.world_network.send_hell_gate_teleport()
+	if send_error != OK:
+		_show_notification("引渡请求发送失败，请稍后重试。", 3.0)
+		return
+	hell_gate_teleport_pending = true
+	_show_notification("正在核验冥石余额并启动引渡阵……", 3.0)
+
 
 func _try_interact_nearest_npc() -> void:
 	if npc_request_busy or not is_instance_valid(local_player):

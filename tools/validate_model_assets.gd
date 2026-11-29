@@ -1,12 +1,13 @@
 extends SceneTree
 
-# Run after the first editor import:
+# Run after the first editor import. Character, creature and Fengdu environment GLBs are all inspected:
 # godot --headless --path . --script res://tools/validate_model_assets.gd
 # Add -- --require-all to fail when any optional model file is missing.
 # Add -- --strict-animations to fail when required clips are absent.
 # Add -- --strict-rig to fail when a character has no usable rig; wolves also need named quadruped anatomy.
 
 const EquipmentVisualFactory = preload("res://scripts/equipment_visual_factory.gd")
+const MonsterAnimationDriver = preload("res://scripts/monster_animation_driver.gd")
 
 const MODEL_FILES := {
 	"player_humanoid": "res://assets/models/player_humanoid.glb",
@@ -18,6 +19,17 @@ const MODEL_FILES := {
 	"fire_soul": "res://assets/models/fire_soul.glb",
 	"frost_soul": "res://assets/models/frost_soul.glb",
 	"wraith": "res://assets/models/wraith.glb",
+	"fengdu_wall": "res://assets/models/fengdu_wall.glb",
+	"fengdu_watchtower": "res://assets/models/fengdu_watchtower.glb",
+	"fengdu_hall": "res://assets/models/fengdu_hall.glb",
+	"fengdu_house": "res://assets/models/fengdu_house.glb",
+	"fengdu_tree": "res://assets/models/fengdu_tree.glb",
+	"fengdu_rock": "res://assets/models/fengdu_rock.glb",
+	"fengdu_lantern": "res://assets/models/fengdu_lantern.glb",
+	"fengdu_bell": "res://assets/models/fengdu_bell.glb",
+	"fengdu_east_asian_roof": "res://assets/models/fengdu_east_asian_roof.glb",
+	"fengdu_east_asian_wall": "res://assets/models/fengdu_east_asian_wall.glb",
+	"fengdu_column_base": "res://assets/models/fengdu_column_base.glb",
 	"npc_judge": "res://assets/models/npc_judge.glb",
 	"npc_trial_master": "res://assets/models/npc_trial_master.glb",
 	"npc_guard": "res://assets/models/npc_guard.glb",
@@ -62,11 +74,16 @@ func _run_validation() -> void:
 	var strict_rig := args.has("--strict-rig")
 	var report: Dictionary = {
 		"project": "HongHuangClient",
-		"validator_version": 4,
+		"validator_version": 6,
 		"require_all": require_all,
 		"strict_animations": strict_animations,
 		"strict_rig": strict_rig,
 		"models": [],
+		"animation_role_reports": {
+			"player": {"model_key": "player_humanoid", "dedicated_asset": true},
+			"ordinary_monsters": {"model_keys": ["wolf", "iron_beast", "warrior", "life_soul", "wind_soul", "fire_soul", "frost_soul", "wraith"], "dedicated_assets": true},
+			"bosses": {"model_source": "runtime_monster_model_mapping", "dedicated_boss_glb": false, "note": "Boss visuals reuse the runtime monster model mapping; there is no separate boss GLB entry in MODEL_FILES."}
+		},
 		"summary": {"valid": 0, "missing": 0, "invalid": 0, "warnings": 0}
 	}
 	var exit_code := 0
@@ -87,6 +104,8 @@ func _run_validation() -> void:
 			"rig_validation": {"required": model_key in RIG_REQUIRED_MODELS, "skeleton_required": model_key in RIG_REQUIRED_MODELS, "animation_player_required": model_key in RIG_REQUIRED_MODELS, "minimum_bones": 12 if model_key == "wolf" else 15, "passed": false, "profile": "quadruped" if model_key == "wolf" else "humanoid_or_creature", "anatomy": {}},
 			"animations": [],
 			"animation_clips": [],
+			"invalid_animation_clips": [],
+			"animation_clip_quality": {"total": 0, "usable": 0, "invalid": 0, "key_count": 0, "unresolved_track_targets": 0, "invalid_bone_bindings": 0},
 			"required_animation_categories": REQUIRED_ANIMATIONS.get(model_key, []),
 			"missing_required_animation_categories": [],
 			"animation_categories": {"idle": false, "walk": false, "run": false, "attack": false, "hit": false, "death": false},
@@ -129,16 +148,24 @@ func _run_validation() -> void:
 		if model_key == "player_humanoid":
 			_validate_player_equipment_bindings(instance as Node3D, item)
 		_classify_animation_coverage(item)
+		if int(item["animation_clip_quality"]["unresolved_track_targets"]) > 0:
+			item["warnings"].append("Animation has unresolved track node paths; inspect AnimationPlayer root_node and importer path layout")
+			report["summary"]["warnings"] += 1
+		if int(item["animation_clip_quality"]["invalid_bone_bindings"]) > 0:
+			item["warnings"].append("Animation references bones absent from the target Skeleton3D")
+			report["summary"]["warnings"] += 1
 		var has_skeleton := int(item["skeleton_count"]) > 0
 		var has_animation_player := int(item["animation_player_count"]) > 0
 		var has_usable_bone_count := int(item["bone_count"]) >= int(item["rig_validation"]["minimum_bones"])
 		var rig_required := bool(item["rig_validation"]["required"])
+		var valid_animation_bindings := int(item["animation_clip_quality"]["invalid_bone_bindings"]) == 0
 		item["rig_validation"]["bone_count"] = int(item["bone_count"])
+		item["rig_validation"]["animation_bone_bindings_valid"] = valid_animation_bindings
 		var anatomy_passed := true
 		if model_key == "wolf":
 			anatomy_passed = bool(item["rig_anatomy"].get("passed", false))
 			item["rig_validation"]["anatomy"] = item["rig_anatomy"]
-		item["rig_validation"]["passed"] = not rig_required or (has_skeleton and has_animation_player and has_usable_bone_count and anatomy_passed)
+		item["rig_validation"]["passed"] = not rig_required or (has_skeleton and has_animation_player and has_usable_bone_count and anatomy_passed and valid_animation_bindings)
 		if model_key == "wolf" and not anatomy_passed:
 			item["warnings"].append("Quadruped rig anatomy is incomplete; review root/spine/head and front/hind limb bone names")
 			report["summary"]["warnings"] += 1
@@ -153,6 +180,11 @@ func _run_validation() -> void:
 		if strict_rig and model_key == "player_humanoid" and not bool(item["equipment_bindings_passed"]):
 			exit_code = 1
 		var missing_animations := _apply_animation_requirements(model_key, item)
+		if int(item["animation_clip_quality"]["invalid"]) > 0:
+			item["warnings"].append("One or more animation clips have no usable keyed value tracks, invalid skeleton bindings or are too short")
+			report["summary"]["warnings"] += 1
+			if strict_animations and int(item["animation_clip_quality"]["usable"]) <= 0:
+				exit_code = 1
 		if not missing_animations.is_empty():
 			for category in missing_animations:
 				item["warnings"].append("Required animation missing: " + category)
@@ -177,6 +209,17 @@ func _run_validation() -> void:
 
 		instance.free()
 		report["models"].append(item)
+
+	var monster_model_keys: Array = ["wolf", "iron_beast", "warrior", "life_soul", "wind_soul", "fire_soul", "frost_soul", "wraith"]
+	var player_role := _build_animation_role_report(report["models"], ["player_humanoid"])
+	var monster_role := _build_animation_role_report(report["models"], monster_model_keys)
+	var boss_role := monster_role.duplicate(true)
+	boss_role["model_source"] = "runtime_monster_model_mapping"
+	boss_role["dedicated_boss_glb"] = false
+	boss_role["note"] = "Boss entities reuse their configured monster visual model; this is a readiness view of the monster model pool, not a separate boss asset."
+	report["animation_role_reports"]["player"] = player_role
+	report["animation_role_reports"]["ordinary_monsters"] = monster_role
+	report["animation_role_reports"]["bosses"] = boss_role
 
 	print("\n=== HongHuang GLB Asset Validation ===")
 	print(JSON.stringify(report, "\t"))
@@ -238,27 +281,38 @@ func _inspect_node(node: Node, item: Dictionary) -> void:
 			item["animations"].append(clip_name)
 			var animation := player.get_animation(clip_name)
 			if animation != null:
-				item["animation_clips"].append({
-					"name": clip_name,
-					"length_seconds": snappedf(animation.length, 0.001),
-					"loop_mode": int(animation.loop_mode),
-					"track_count": animation.get_track_count()
-				})
+				var quality := MonsterAnimationDriver.get_clip_quality(animation, player)
+				var clip_report := quality.duplicate(true)
+				clip_report["name"] = clip_name
+				clip_report["loop_mode"] = int(animation.loop_mode)
+				item["animation_clip_quality"]["total"] += 1
+				item["animation_clip_quality"]["key_count"] += int(quality.get("key_count", 0))
+				item["animation_clip_quality"]["unresolved_track_targets"] += int(quality.get("unresolved_target_count", 0))
+				item["animation_clip_quality"]["invalid_bone_bindings"] += int(quality.get("invalid_bone_binding_count", 0))
+				if bool(quality.get("usable", false)):
+					item["animation_clip_quality"]["usable"] += 1
+					item["animation_clips"].append(clip_report)
+				else:
+					item["animation_clip_quality"]["invalid"] += 1
+					item["invalid_animation_clips"].append(clip_report)
 
 	for child in node.get_children():
 		_inspect_node(child, item)
 
 
 func _classify_animation_coverage(item: Dictionary) -> void:
+	var usable_animation_names: Array[String] = []
+	for clip_report in item.get("animation_clips", []):
+		usable_animation_names.append(str(clip_report.get("name", "")))
 	var keywords := {
 		"idle": ["idle", "stand", "breath", "wait", "rest"],
 		"walk": ["walk", "walking", "locomotion", "trot"],
 		"run": ["run", "sprint", "jog", "gallop", "canter"],
-		"attack": ["attack", "slash", "swing", "bite", "pounce", "lunge", "maul", "smash", "charge", "stomp", "combat"],
+		"attack": ["attack", "slash", "swing", "bite", "pounce", "lunge", "maul", "smash", "charge", "stomp", "combat", "cast", "spell", "magic", "shoot", "ranged", "projectile"],
 		"hit": ["hit", "damage", "hurt", "react"],
 		"death": ["death", "die", "dead"]
 	}
-	for animation_name in item["animations"]:
+	for animation_name in usable_animation_names:
 		var normalized := str(animation_name).to_lower()
 		for category in keywords:
 			if item["animation_categories"][category]:
@@ -338,3 +392,38 @@ func _count_limb_bones(names: Array[String], side_tokens: Array[String], limb_to
 		if has_side and has_limb:
 			matches += 1
 	return matches
+
+
+func _build_animation_role_report(models: Array, model_keys: Array) -> Dictionary:
+	var role := {
+		"model_keys": model_keys.duplicate(),
+		"assets_found": 0,
+		"assets_missing": 0,
+		"assets_invalid": 0,
+		"animation_player_assets": 0,
+		"clips_total": 0,
+		"clips_usable": 0,
+		"clips_invalid": 0,
+		"missing_required_categories": {}
+	}
+	for model in models:
+		if str(model.get("key", "")) not in model_keys:
+			continue
+		match str(model.get("status", "missing")):
+			"valid":
+				role["assets_found"] += 1
+			"invalid":
+				role["assets_invalid"] += 1
+			_:
+				role["assets_missing"] += 1
+		if int(model.get("animation_player_count", 0)) > 0:
+			role["animation_player_assets"] += 1
+		var quality: Dictionary = model.get("animation_clip_quality", {})
+		role["clips_total"] += int(quality.get("total", 0))
+		role["clips_usable"] += int(quality.get("usable", 0))
+		role["clips_invalid"] += int(quality.get("invalid", 0))
+		for category in model.get("missing_required_animation_categories", []):
+			var category_key := str(category)
+			var counts: Dictionary = role["missing_required_categories"]
+			counts[category_key] = int(counts.get(category_key, 0)) + 1
+	return role

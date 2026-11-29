@@ -48,6 +48,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_play_selected_action("hit")
 		KEY_D:
 			_play_selected_action("death")
+		KEY_Q, KEY_E:
+			_rotate_selected_model(-1.0 if key_event.keycode == KEY_Q else 1.0)
+			get_viewport().set_input_as_handled()
+		KEY_F:
+			_reset_selected_model_rotation()
+			get_viewport().set_input_as_handled()
 		KEY_ESCAPE:
 			_play_selected_action("idle")
 
@@ -125,6 +131,30 @@ func _build_gallery() -> void:
 	_add_model("鬼市铁匠", VisualFactory.create_npc("blacksmith", "鬼市铁匠"), Vector3(3.6, 0.0, -10.0), 0.0, 2.1)
 	_add_model("酆都城民", VisualFactory.create_npc("generic", "酆都城民"), Vector3(6.0, 0.0, -10.0), 0.0, 2.1)
 
+	# Imported Fengdu architecture is reviewed in a dedicated two-row gallery.
+	# Bracket keys continue cycling through all entries, including these static props.
+	var environment_gallery := [
+		{"key": "fengdu_wall", "label": "酆都城墙", "x": -7.5, "z": -21.0, "height": 4.8, "size": Vector3(4.2, 2.0, 1.2)},
+		{"key": "fengdu_watchtower", "label": "酆都望楼", "x": -4.5, "z": -21.0, "height": 8.5, "size": Vector3(2.0, 5.0, 2.0)},
+		{"key": "fengdu_hall", "label": "阴司殿堂", "x": -1.5, "z": -21.0, "height": 8.0, "size": Vector3(3.4, 5.0, 3.4)},
+		{"key": "fengdu_house", "label": "酆都民居", "x": 1.5, "z": -21.0, "height": 4.2, "size": Vector3(2.5, 2.7, 2.5)},
+		{"key": "fengdu_tree", "label": "冥界古树", "x": 4.5, "z": -21.0, "height": 5.5, "size": Vector3(2.0, 4.0, 2.0)},
+		{"key": "fengdu_rock", "label": "冥界山岩", "x": 7.5, "z": -21.0, "height": 2.2, "size": Vector3(2.0, 1.5, 1.8)},
+		{"key": "fengdu_lantern", "label": "引魂灯模型", "x": -6.0, "z": -31.0, "height": 2.4, "size": Vector3(0.8, 2.0, 0.8)},
+		{"key": "fengdu_bell", "label": "镇魂铜钟", "x": -3.0, "z": -31.0, "height": 3.6, "size": Vector3(1.8, 3.0, 1.8)},
+		{"key": "fengdu_east_asian_roof", "label": "中式飞檐屋顶", "x": 0.0, "z": -31.0, "height": 2.2, "size": Vector3(3.4, 1.2, 3.0)},
+		{"key": "fengdu_east_asian_wall", "label": "中式院墙", "x": 3.0, "z": -31.0, "height": 3.0, "size": Vector3(3.0, 2.2, 0.5)},
+		{"key": "fengdu_column_base", "label": "宫殿柱础", "x": 6.0, "z": -31.0, "height": 0.45, "size": Vector3(1.2, 0.4, 1.2)}
+	]
+	for item in environment_gallery:
+		var model_key := str(item["key"])
+		var model := VisualModelLibrary.instantiate_model(
+			model_key,
+			func() -> Node3D: return _create_environment_preview_fallback(item)
+		)
+		_add_model(str(item["label"]), model, Vector3(float(item["x"]), 0.0, float(item["z"])), 0.0, float(item["height"]))
+
+
 	var gate := VisualFactory.create_fengdu_gate()
 	gate.name = "FengduGatePreview"
 	gate.position = Vector3(0.0, 0.0, 8.0)
@@ -148,9 +178,27 @@ func _build_gallery() -> void:
 	_add_label("镇界石柱", Vector3(-7.0, 5.7, 1.0), 0.20)
 
 	var city_block := VisualFactory.create_fengdu_city_block()
-	city_block.position = Vector3(0.0, 0.0, -24.0)
+	city_block.position = Vector3(0.0, 0.0, -46.0)
 	add_child(city_block)
-	_add_label("酆都街区模块 · 内城街门 / 阴司 / 六道轮回殿 / 鬼市", Vector3(0.0, 7.0, -24.0), 0.22)
+	_add_label("酆都街区模块 · 内城街门 / 阴司 / 六道轮回殿 / 鬼市", Vector3(0.0, 7.0, -46.0), 0.22)
+
+
+func _create_environment_preview_fallback(item: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	root.name = "EnvironmentModelFallback"
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = "FallbackMesh"
+	var box := BoxMesh.new()
+	box.size = item.get("size", Vector3.ONE)
+	mesh_instance.mesh = box
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color("#56515f")
+	material.roughness = 0.9
+	mesh_instance.material_override = material
+	mesh_instance.position.y = box.size.y * 0.5
+	root.add_child(mesh_instance)
+	root.set_meta("preview_fallback_reason", "optional_glb_missing")
+	return root
 
 
 func _add_model(label_text: String, model: Node3D, at: Vector3, yaw: float, label_height: float) -> void:
@@ -159,6 +207,7 @@ func _add_model(label_text: String, model: Node3D, at: Vector3, yaw: float, labe
 	model.position = at
 	model.rotation.y = yaw
 	model.set_meta("preview_label", label_text)
+	model.set_meta("preview_base_yaw", yaw)
 	var source_path := str(model.get_meta("model_source", "procedural_fallback"))
 	var source_label := "GLB" if source_path != "procedural_fallback" else "程序化回退"
 	model.set_meta("preview_source_label", source_label)
@@ -180,13 +229,31 @@ func _build_controls() -> void:
 	layout.add_theme_constant_override("separation", 5)
 	panel.add_child(layout)
 	var title := Label.new()
-	title.text = "美术资源预览台 · 1-9 / 0 选择 · [ ] 切换"
+	title.text = "美术资源预览台 · 1-9 / 0 选择 · [ ] 切换 · Q/E 旋转 · F 复位"
 	title.add_theme_font_size_override("font_size", 17)
 	layout.add_child(title)
 	_status_label = Label.new()
-	_status_label.text = "I 待机  W 行走  R 奔跑  A 攻击  H 受击  D 死亡  Esc 待机"
+	_status_label.text = "I 待机  W 行走  R 奔跑  A 攻击  H 受击  D 死亡  Q/E 检查模型  F 复位  Esc 待机"
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(_status_label)
+
+
+func _rotate_selected_model(direction: float) -> void:
+	if _preview_models.is_empty():
+		return
+	var model := _preview_models[_selected_model_index]
+	model.rotation.y += deg_to_rad(15.0 * direction)
+	_update_status("%s：当前朝向 %.0f° · Q/E 每次旋转 15°" % [
+		_model_label(_selected_model_index), rad_to_deg(wrapf(model.rotation.y, -PI, PI))
+	])
+
+
+func _reset_selected_model_rotation() -> void:
+	if _preview_models.is_empty():
+		return
+	var model := _preview_models[_selected_model_index]
+	model.rotation.y = float(model.get_meta("preview_base_yaw", 0.0))
+	_update_status("%s：已恢复初始朝向" % _model_label(_selected_model_index))
 
 
 func _play_selected_action(action_name: String) -> void:
@@ -268,7 +335,7 @@ func _model_label(index: int) -> String:
 
 func _selection_status() -> String:
 	if _preview_models.is_empty():
-		return "预览库暂无角色模型"
+		return "预览库暂无模型"
 	var model: Node3D = _preview_models[_selected_model_index]
 	var source_label := str(model.get_meta("preview_source_label", "来源未知"))
 	var model_key := str(model.get_meta("model_key", "unknown"))
@@ -303,21 +370,56 @@ func _selection_status() -> String:
 				socket_summary += " / "
 			socket_summary += socket_state
 		humanoid_summary += "\\n装备挂点：" + socket_summary
-	return "当前：%s · %s · key=%s\\n网格 %d · 骨骼 %d · 动画播放器 %d · %s%s" % [
-		_model_label(_selected_model_index), source_label, model_key,
-		int(diagnostics["meshes"]), int(diagnostics["skeletons"]),
+	var bounds_size: Vector3 = diagnostics["bounds_size"]
+	var dimension_summary := "尺寸 %.2f × %.2f × %.2f m" % [bounds_size.x, bounds_size.y, bounds_size.z]
+	var normalization_summary := ""
+	if model.has_meta("model_normalization_factor"):
+		normalization_summary = " · 归一化 %.3f" % float(model.get_meta("model_normalization_factor"))
+	elif bool(model.get_meta("model_scale_review_required", false)):
+		normalization_summary = " · 尺度需复核"
+	var fallback_reason := str(model.get_meta("preview_fallback_reason", ""))
+	if not fallback_reason.is_empty():
+		normalization_summary += " · 回退原因：" + fallback_reason
+	return "当前：%s · %s · key=%s\\n%s%s\\n网格 %d · 骨骼 %d · 动画播放器 %d · %s%s" % [
+		_model_label(_selected_model_index), source_label, model_key, dimension_summary,
+		normalization_summary, int(diagnostics["meshes"]), int(diagnostics["skeletons"]),
 		int(diagnostics["players"]), clip_summary, humanoid_summary
 	]
 
 func _collect_model_diagnostics(root: Node) -> Dictionary:
-	var result := {"meshes": 0, "skeletons": 0, "players": 0, "clips": [], "bone_names": []}
-	_collect_model_diagnostics_recursive(root, result)
+	var result := {
+		"meshes": 0, "skeletons": 0, "players": 0, "clips": [], "bone_names": [],
+		"bounds_found": false, "bounds_min": Vector3.ZERO, "bounds_max": Vector3.ZERO,
+		"bounds_size": Vector3.ZERO
+	}
+	var root_scale := Transform3D(Basis().scaled(root.scale), Vector3.ZERO)
+	_collect_model_diagnostics_recursive(root, root_scale, result, true)
+	if bool(result["bounds_found"]):
+		var bounds_maximum: Vector3 = result["bounds_max"]
+		var bounds_minimum: Vector3 = result["bounds_min"]
+		result["bounds_size"] = bounds_maximum - bounds_minimum
 	return result
 
 
-func _collect_model_diagnostics_recursive(node: Node, result: Dictionary) -> void:
+func _collect_model_diagnostics_recursive(node: Node, parent_transform: Transform3D, result: Dictionary, is_root: bool = false) -> void:
+	var current_transform := parent_transform
+	if node is Node3D and not is_root:
+		current_transform = parent_transform * (node as Node3D).transform
 	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
 		result["meshes"] = int(result["meshes"]) + 1
+		var mesh := (node as MeshInstance3D).mesh
+		var mesh_bounds: AABB = mesh.get_aabb() * current_transform
+		var mesh_minimum := mesh_bounds.position
+		var mesh_maximum := mesh_bounds.position + mesh_bounds.size
+		if not bool(result["bounds_found"]):
+			result["bounds_min"] = mesh_minimum
+			result["bounds_max"] = mesh_maximum
+			result["bounds_found"] = true
+		else:
+			var previous_minimum: Vector3 = result["bounds_min"]
+			var previous_maximum: Vector3 = result["bounds_max"]
+			result["bounds_min"] = previous_minimum.min(mesh_minimum)
+			result["bounds_max"] = previous_maximum.max(mesh_maximum)
 	if node is Skeleton3D:
 		var skeleton := node as Skeleton3D
 		result["skeletons"] = int(result["skeletons"]) + 1
@@ -333,7 +435,7 @@ func _collect_model_diagnostics_recursive(node: Node, result: Dictionary) -> voi
 			clips.append(str(clip_name))
 		result["clips"] = clips
 	for child in node.get_children():
-		_collect_model_diagnostics_recursive(child, result)
+		_collect_model_diagnostics_recursive(child, current_transform, result, false)
 
 
 func _update_status(message: String) -> void:
